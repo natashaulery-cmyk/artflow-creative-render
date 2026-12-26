@@ -196,7 +196,7 @@ export default function Orders() {
     })();
   }, [pathname, hasLegacyFacebookLogo, reloadOrders]);
 
-  const importEmailSales = async () => {
+  const importEmailSales = async (facebookOnly = false) => {
     setImportingEmail(true);
     try {
       const runSync = async (url, body = null) => {
@@ -212,9 +212,26 @@ export default function Orders() {
 
       const gmail = await runSync("/api/gmail-sales-sync", {
         force: true,
+        ...(facebookOnly ? { facebook_only: true } : {}),
         sale_year: year,
         ...(monthFilter === "All" ? {} : { sale_month: Number(monthFilter.slice(5, 7)) }),
       });
+      if (facebookOnly) {
+        if (!gmail.response.ok) throw new Error(gmail.data?.error || "Facebook sales sync failed");
+        await reloadOrders();
+        const saved = Number(gmail.data?.imported || 0);
+        const remaining = Number(gmail.data?.remaining || 0);
+        if (gmail.data?.throttled || remaining > 0) {
+          toast.info("Facebook sync can continue", {
+            description: `${saved} order records processed. Run Sync Facebook Orders again to continue.`,
+          });
+        } else {
+          toast.success("Facebook orders checked", {
+            description: `${Number(gmail.data?.scanned || 0)} emails checked; ${saved} order records processed.`,
+          });
+        }
+        return;
+      }
       const yahoo = await runSync("/api/yahoo-mail", { action: "sync" });
       const ebay = await runSync("/api/ebay-official", { action: "sync" });
       const results = [gmail, yahoo, ebay];
@@ -491,13 +508,24 @@ export default function Orders() {
         </button>
 
         <button
-          onClick={importEmailSales}
+          onClick={() => importEmailSales(false)}
           disabled={importingEmail}
           className="w-full h-12 rounded-2xl bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] flex items-center justify-center gap-2 text-sm font-semibold disabled:opacity-60"
         >
           <RefreshCw className={`w-4 h-4 ${importingEmail ? "animate-spin" : ""}`} />
           {importingEmail ? "Syncing all sales…" : "Sync All Sales Now"}
         </button>
+        {platformFilter === "Facebook Marketplace" && (
+          <button
+            type="button"
+            onClick={() => importEmailSales(true)}
+            disabled={importingEmail}
+            className="w-full min-h-12 px-3 rounded-2xl bg-muted text-foreground flex items-center justify-center gap-2 text-sm font-semibold disabled:opacity-60"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Sync Facebook Orders
+          </button>
+        )}
         {activeOrders.some((order) => displayPlatform(order?.platform) === "Depop") && (
           <button
             type="button"

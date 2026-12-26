@@ -36,6 +36,7 @@ export default async function handler(req, res) {
 
     const force = req.method === 'POST' && Boolean(req.body?.force);
     const depopPhotosOnly = req.method === 'POST' && req.body?.depop_photos_only === true;
+    const facebookOnly = force && req.body?.facebook_only === true;
     const saleYear = force ? req.body?.sale_year : null;
     const saleMonth = force ? req.body?.sale_month : null;
     if (saleYear != null && (!Number.isInteger(saleYear) || saleYear < 1900 || saleYear > 2099)) {
@@ -116,11 +117,12 @@ export default async function handler(req, res) {
     let parsed = 0;
     let imported = 0;
     let rateLimited = false;
+    let remaining = 0;
 
     for (const account of googleAccounts) {
       try {
         const accessToken = await accessTokenForAccount(req, account.id);
-        const result = await syncGmailAccount(client, business, accessToken, { force, depopPhotosOnly, saleYear, saleMonth });
+        const result = await syncGmailAccount(client, business, accessToken, { force, depopPhotosOnly, saleYear, saleMonth, facebookOnly });
         if (result.reconnectRequired) {
           permissionErrors += 1;
           continue;
@@ -130,6 +132,7 @@ export default async function handler(req, res) {
         scanned += result.scanned;
         parsed += result.parsed;
         imported += result.imported;
+        remaining += result.remaining || 0;
         rateLimited = rateLimited || result.throttled;
       } catch (error) {
         if (error?.code === 'GMAIL_RECONNECT' || error?.status === 401) {
@@ -201,6 +204,7 @@ export default async function handler(req, res) {
       scanned,
       parsed,
       imported,
+      remaining,
       throttled: rateLimited,
       message: imported > 0
         ? `Imported ${imported} new sale${imported === 1 ? '' : 's'} from Gmail.`

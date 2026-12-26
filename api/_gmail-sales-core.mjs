@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { pooledDatabaseUrl } from './_db.mjs';
+import { facebookMarketplaceRows } from './_facebook-email.mjs';
 import { parseDepopSaleEmail } from './_depop-email.mjs';
 import { isMercariSender, parseMercariSaleEmail, mercariProductImageUrl } from './_mercari-email.mjs';
 
@@ -193,68 +194,6 @@ export function parsePoshmarkCancellation(subject = '', text = '') {
     : null;
 }
 
-function facebookMarketplaceRows(subject = '', text = '') {
-  const normalizedSubject = clean(subject).replace(/^(?:(?:fwd?|fw):\s*)+/i, '');
-  const subjectMatch = normalizedSubject.match(/^New Marketplace order for\s+(.+?)\s*$/i);
-  const shippingLabel = /^Shipping label for your Marketplace order$/i.test(normalizedSubject);
-  if (!subjectMatch && !shippingLabel) return [];
-
-  // Facebook sometimes sends the shipping label as the only seller-side sale
-  // email. Accept that format only when it contains the same durable order
-  // link, price, fulfillment state, and recent-sale footer as a confirmation.
-  const orderId = clean(
-    String(text).match(/facebook\.com\/marketplace\/you\/shipping_orders\/(\d+)/i)?.[1]
-      || String(text).match(/\/marketplace\/you\/shipping_orders\/(\d+)/i)?.[1]
-      || ''
-  );
-  const sellerSale = /Congrats on your Marketplace order!/i.test(text) || /recent sale on Facebook/i.test(text);
-  const verifiedShippingLabel = shippingLabel
-    && Boolean(orderId)
-    && /prepaid shipping label for .+?'s order is attached/i.test(text)
-    && /To be shipped/i.test(text)
-    && sellerSale;
-  if (!sellerSale || (shippingLabel && !verifiedShippingLabel)) {
-    return [];
-  }
-
-  const title = clean(
-    subjectMatch?.[1]
-      || String(text).match(/={3,}\s*\n+\s*([^\n$]+?)\s*\$[\d,]+(?:\.\d{2})?\s*To be shipped/i)?.[1]
-      || String(text).match(/\n\s*([^\n$]+?)\s*\$[\d,]+(?:\.\d{2})?\s*To be shipped/i)?.[1]
-      || ''
-  ).replace(/[.!]+$/, '');
-  if (!title) return [];
-
-  const titleIndex = String(text).toLowerCase().indexOf(title.toLowerCase());
-  const nearbyText = titleIndex >= 0
-    ? String(text).slice(titleIndex + title.length, titleIndex + title.length + 240)
-    : String(text);
-  const priceText =
-    nearbyText.match(/(?:US\s*)?\$\s*([\d,]+(?:\.\d{2})?)/i)?.[1]
-    || String(text).match(/(?:US\s*)?\$\s*([\d,]+(?:\.\d{2})?)/i)?.[1]
-    || '';
-  const saleTotal = Number(String(priceText).replace(/,/g, '')) || 0;
-  if (saleTotal <= 0) return [];
-
-  const sourceUrl = orderId
-    ? `https://www.facebook.com/marketplace/you/shipping_orders/${orderId}/`
-    : '';
-  const buyer = shippingLabel
-    ? clean(String(text).match(/prepaid shipping label for\s+(.+?)'s order is attached/i)?.[1] || '')
-    : '';
-
-  return [{
-    platform: 'Facebook Marketplace',
-    product_name: title,
-    quantity: 1,
-    size: sizeFromTitle(title),
-    sale_total: saleTotal,
-    unit_price: saleTotal,
-    buyer,
-    order_id: orderId || null,
-    source_url: sourceUrl,
-  }];
-}
 
 
 function ebayRows(subject, text) {
@@ -659,14 +598,15 @@ export function gmailQueriesForPeriod({ year = null, month = null } = {}, now = 
     `from:poshmark.com "just sold to" "on Poshmark" ${period}`,
     `from:poshmark.com subject:"Please do not ship:" "was canceled" ${period}`,
     `{from:alerts.depop.com from:ohhey.depop.com} {subject:"Sale confirmation for" subject:"made a sale on Depop"} ${period}`,
-    `from:noreply@marketplace.facebook.com {subject:"New Marketplace order for" subject:"Shipping label for your Marketplace order"} ${period}`,
+    `from:noreply@marketplace.facebook.com subject:"New Marketplace order for" ${period}`,
+    `from:noreply@marketplace.facebook.com subject:"Shipping label for your Marketplace order" ${period}`,
     `from:no-reply@alerts.us.mercari.com subject:"made a sale" ${period}`,
   ];
 }
 
 export const GMAIL_QUERIES = gmailQueriesForPeriod();
 
-async function listMessageIds(accessToken, queries = GMAIL_QUERIES) {
+async function listMessageIds(accessToken, queries = GMAIL_QUERIES, prioritizeConfirmations = false) {
   // A short, rotating search across marketplaces keeps one busy marketplace
   // from consuming the full Gmail request budget before others are checked.
   const groups = [];
@@ -685,6 +625,7 @@ async function listMessageIds(accessToken, queries = GMAIL_QUERIES) {
     }
     groups.push(ids);
   }
+  if (prioritizeConfirmations) return [...new Set(groups.flat())];
   const messageIds = new Set();
   const maxLength = Math.max(0, ...groups.map((group) => group.length));
   for (let i = 0; i < maxLength; i += 1) {
@@ -698,7 +639,7 @@ async function readMessage(accessToken, messageId) {
   return googleJson(accessToken, url);
 }
 
-async function insertRows(client, businessId, messageId, receivedAt, rows) {
+export async function insertRows(client, businessId, messageId, receivedAt, rows) {
   const createdBy = (await client.query(
     `SELECT created_by_id FROM artflow.orders WHERE business_id=$1 AND created_by_id IS NOT NULL ORDER BY created_date DESC LIMIT 1`,
     [businessId]
@@ -733,7 +674,13 @@ async function insertRows(client, businessId, messageId, receivedAt, rows) {
         } : {}),
         ...(row.platform === 'Poshmark' ? { poshmark_parser_version: 4 } : {}),
         ...(row.platform === 'Mercari' ? { mercari_selling_fee: sellingFee, mercari_earnings: row.earnings, mercari_image_parser_version: 1 } : {}),
-        ...(row.platform === 'Facebook Marketplace' ? { facebook_image_parser_version: 3 } : {}),
+        ...(row.platform === 'Facebook Marketplace' ? {
+          facebook_image_parser_version: 3,
+          facebook_order_parser_version: 1,
+          ...(row.facebook_receipt_kind === 'label'
+            ? { facebook_label_email_id: messageId }
+            : { facebook_confirmation_email_id: messageId }),
+        } : {}),
       }),
       row.product_name,
       row.quantity,
@@ -754,14 +701,20 @@ async function insertRows(client, businessId, messageId, receivedAt, rows) {
     const result = await client.query(`
       WITH sync_lock AS MATERIALIZED (
         SELECT pg_advisory_xact_lock(
-          hashtextextended($1::text || ':' || $5::text, 0)
+          hashtextextended($1::text || ':' || CASE WHEN $3::text='Facebook Marketplace' AND COALESCE($4::text,'')<>'' THEN $4::text ELSE $5::text END, 0)
         )
       ), repaired AS (
         UPDATE artflow.orders
-           SET sale_date=$2,
+           SET sale_date=CASE WHEN $3::text='Facebook Marketplace'
+                 AND COALESCE($7::jsonb->>'facebook_label_email_id','')<>''
+                 AND COALESCE(data->>'facebook_confirmation_email_id','')<>''
+                 THEN sale_date ELSE $2 END,
                platform=$3,
                order_id=COALESCE(NULLIF($4::text,''),order_id),
-               source_email_id=$5,
+               source_email_id=CASE WHEN $3::text='Facebook Marketplace'
+                 AND COALESCE($7::jsonb->>'facebook_label_email_id','')<>''
+                 AND COALESCE(data->>'facebook_confirmation_email_id','')<>''
+                 THEN source_email_id ELSE $5 END,
                updated_date=now(),
                data=COALESCE(data,'{}'::jsonb)||$7::jsonb,
                product_name=$8,
@@ -769,7 +722,7 @@ async function insertRows(client, businessId, messageId, receivedAt, rows) {
                size=$10,
                unit_price=$11,
                sale_total=$12,
-               buyer=$13,
+               buyer=CASE WHEN $3::text='Facebook Marketplace' THEN COALESCE(NULLIF($13::text,''),buyer) ELSE $13 END,
                base_item_cost=$14,
                paper_ink_cost=$15,
                packaging_cost=$16,
@@ -780,8 +733,13 @@ async function insertRows(client, businessId, messageId, receivedAt, rows) {
          WHERE business_id=$1
            AND (
              source_email_id=$5 OR
-             ($4::text IS NOT NULL AND $4::text<>'' AND order_id=$4::text AND platform=$3) OR
-             (platform=$3 AND lower(product_name)=lower($8) AND sale_date=$2 AND COALESCE(sale_total,0)=0)
+             ($4::text IS NOT NULL AND $4::text<>'' AND platform=$3 AND (
+               order_id=$4::text OR (
+                 $3::text='Facebook Marketplace' AND COALESCE(order_id,'')=''
+                 AND substring(COALESCE(data->>'source_url','') from 'https?://(?:seller[.]facebook[.]com/open/order/|(?:www[.])?facebook[.]com/marketplace/you/shipping_orders/)([0-9]+)')=$4::text
+               )
+             )) OR
+             (platform=$3 AND lower(product_name)=lower($8) AND sale_date=$2 AND COALESCE(sale_total,0)=0 AND ($3::text<>'Facebook Marketplace' OR COALESCE(order_id,'')=''))
              OR (
                -- Forwarded Depop emails were saved as orders without an image.
                -- Match the same buyer, title, date and price before upgrading
@@ -812,8 +770,16 @@ async function insertRows(client, businessId, messageId, receivedAt, rows) {
              SELECT 1 FROM artflow.orders
               WHERE business_id=$1 AND (
                 source_email_id=$5 OR
-                ($4::text IS NOT NULL AND $4::text<>'' AND order_id=$4::text AND platform=$3) OR
-                (platform=$3 AND lower(product_name)=lower($8) AND sale_date=$2 AND abs(COALESCE(sale_total,0)-$12)<0.01)
+                ($4::text IS NOT NULL AND $4::text<>'' AND platform=$3 AND (
+               order_id=$4::text OR (
+                 $3::text='Facebook Marketplace' AND COALESCE(order_id,'')=''
+                 AND substring(COALESCE(data->>'source_url','') from 'https?://(?:seller[.]facebook[.]com/open/order/|(?:www[.])?facebook[.]com/marketplace/you/shipping_orders/)([0-9]+)')=$4::text
+               )
+             )) OR
+                (platform=$3 AND lower(product_name)=lower($8) AND sale_date=$2 AND abs(COALESCE(sale_total,0)-$12)<0.01
+                  AND ($3::text<>'Facebook Marketplace' OR COALESCE($4::text,'')='' OR (
+                    COALESCE(order_id,'')='' AND COALESCE(data->>'source_url','') !~ 'https?://(?:seller[.]facebook[.]com/open/order/|(?:www[.])?facebook[.]com/marketplace/you/shipping_orders/)[0-9]+'
+                  )))
               )
            )
         RETURNING base44_id,product_name,platform,sale_total
@@ -881,7 +847,7 @@ async function archiveLegacyDepopBundleRows(client, businessId, messageId, rows)
 // Sync one Gmail mailbox into the given business workspace. Returns the counts
 // the callers aggregate for their status responses. Permission problems are
 // reported via reconnectRequired instead of throwing; other errors bubble up.
-export async function syncGmailAccount(client, business, accessToken, { force = false, depopPhotosOnly = false, saleYear = null, saleMonth = null } = {}) {
+export async function syncGmailAccount(client, business, accessToken, { force = false, depopPhotosOnly = false, saleYear = null, saleMonth = null, facebookOnly = false } = {}) {
   const result = { matched: 0, scanned: 0, parsed: 0, imported: 0, canceled: 0, reconnectRequired: false, throttled: false, gmailAddress: '' };
   if (!business?.base44_id) return result;
 
@@ -945,7 +911,7 @@ export async function syncGmailAccount(client, business, accessToken, { force = 
          )
          OR (
            platform='Facebook Marketplace'
-           AND COALESCE(data->>'facebook_image_parser_version','') <> '3'
+           AND (COALESCE(data->>'facebook_image_parser_version','') <> '3' OR COALESCE(data->>'facebook_order_parser_version','') <> '1')
          )
          OR (
            platform='Mercari'
@@ -954,7 +920,7 @@ export async function syncGmailAccount(client, business, accessToken, { force = 
        )
      ORDER BY 1
   `, [business.base44_id, depopPhotosOnly]);
-  const repairMessageIds = repairCandidates.rows
+  const repairMessageIds = (facebookOnly ? [] : repairCandidates.rows)
     .map((row) => clean(row.message_id))
     .filter(Boolean);
 
@@ -962,9 +928,10 @@ export async function syncGmailAccount(client, business, accessToken, { force = 
   // queries on this run. The next automatic/manual sync continues the backlog.
   const queries = gmailQueriesForPeriod({ year: saleYear, month: saleMonth });
   const depopQueries = queries.filter((query) => query.includes('depop.com'));
+  const facebookQueries = queries.filter((query) => query.includes('marketplace.facebook.com'));
   const messageIds = !force && repairMessageIds.length >= 200
     ? []
-    : await listMessageIds(accessToken, depopPhotosOnly ? depopQueries : queries);
+    : await listMessageIds(accessToken, facebookOnly ? facebookQueries : depopPhotosOnly ? depopQueries : queries, facebookOnly);
 
   const completed = await client.query(`
     SELECT message_id
@@ -985,13 +952,19 @@ export async function syncGmailAccount(client, business, accessToken, { force = 
           AND COALESCE(data->>'source_image_parser_version','') = CASE WHEN platform='Depop' THEN '3' ELSE '1' END
           AND (
             platform <> 'Facebook Marketplace'
-            OR COALESCE(data->>'facebook_image_parser_version','') = '3'
+            OR (COALESCE(data->>'facebook_image_parser_version','') = '3' AND COALESCE(data->>'facebook_order_parser_version','') = '1')
           )
           AND (
             platform <> 'Mercari'
             OR COALESCE(data->>'mercari_image_parser_version','') = '1'
           )
         )
+        UNION
+        SELECT data->>'facebook_confirmation_email_id' AS message_id FROM artflow.orders
+         WHERE business_id=$1 AND platform='Facebook Marketplace' AND COALESCE(data->>'facebook_order_parser_version','')='1'
+        UNION
+        SELECT data->>'facebook_label_email_id' AS message_id FROM artflow.orders
+         WHERE business_id=$1 AND platform='Facebook Marketplace' AND COALESCE(data->>'facebook_order_parser_version','')='1'
         UNION
         SELECT data->>'cancellation_email_id' AS message_id
           FROM artflow.orders
@@ -1014,10 +987,12 @@ export async function syncGmailAccount(client, business, accessToken, { force = 
   `, [business.base44_id]);
   const existingIds = new Set(existingMessages.rows.map((row) => clean(row.message_id)).filter(Boolean));
   const freshIds = messageIds.filter((id) => !existingIds.has(id) && !completedIds.has(id));
-  const pendingMessageIds = Array.from(new Set(depopPhotosOnly
+  const allPendingIds = Array.from(new Set(facebookOnly ? messageIds.filter((id) => !completedIds.has(id)) : depopPhotosOnly
     ? [...repairMessageIds, ...freshIds, ...messageIds.filter((id) => !completedIds.has(id))]
     : [...freshIds, ...repairMessageIds, ...messageIds.filter((id) => !completedIds.has(id))]
-  )).slice(0, depopPhotosOnly ? 20 : force ? 40 : 30);
+  ));
+  const pendingMessageIds = allPendingIds.slice(0, facebookOnly ? 120 : depopPhotosOnly ? 20 : force ? 40 : 30);
+  result.remaining = Math.max(0, allPendingIds.length - pendingMessageIds.length);
   result.scanned = pendingMessageIds.length;
   for (let index = 0; index < pendingMessageIds.length; index += 10) {
     const batchIds = pendingMessageIds.slice(index, index + 10);
@@ -1060,13 +1035,13 @@ export async function syncGmailAccount(client, business, accessToken, { force = 
       // never saved as $0 merely because Gmail's plain part was incomplete.
       const combinedText = [text, html ? htmlToText(html) : ''].filter(Boolean).join('\n');
       const rows = parseSaleEmail(from, subject, combinedText, trustedForwarder);
-      if (!rows.length || (depopPhotosOnly && rows.some((row) => row.platform !== 'Depop'))) continue;
+      if (!rows.length || (facebookOnly && rows.some((row) => row.platform !== 'Facebook Marketplace')) || (depopPhotosOnly && rows.some((row) => row.platform !== 'Depop'))) continue;
       for (const row of rows) {
         if (row.platform === 'Poshmark' && /^[a-f0-9]{24}$/i.test(clean(row.order_id))) {
           row.source_url = `https://poshmark.com/order/sales/${clean(row.order_id)}`;
         } else {
           const sourceUrl = marketplaceSourceUrl(row.platform, html);
-          if (sourceUrl) row.source_url = sourceUrl;
+          if (sourceUrl && !(row.platform === 'Facebook Marketplace' && row.order_id && row.source_url)) row.source_url = sourceUrl;
         }
 
         if (!row.depop_bundle || row.platform === 'Depop') {

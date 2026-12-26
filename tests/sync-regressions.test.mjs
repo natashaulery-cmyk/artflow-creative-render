@@ -5,7 +5,7 @@ import { GMAIL_QUERIES } from '../api/_gmail-sales-core.mjs';
 import { insertOrders } from '../api/_official-sync-shared.mjs';
 
 test('historical Gmail marketplace queries are not limited to 180 days', () => {
-  assert.equal(GMAIL_QUERIES.length, 6);
+  assert.equal(GMAIL_QUERIES.length, 7);
   for (const query of GMAIL_QUERIES) {
     assert.doesNotMatch(query, /newer_than:/i);
   }

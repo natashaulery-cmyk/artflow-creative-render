@@ -86,3 +86,39 @@ test('prefers Facebook Marketplace product thumbnail over Facebook email logo', 
   assert.match(image, /^https:\/\/scontent\.xx\.fbcdn\.net\//i);
   assert.doesNotMatch(image, /facebook_icon\.png/i);
 });
+
+test('new Facebook seller order URLs are recognized in both Gmail and forwarded receipts', async () => {
+  const { parseSaleEmail: inboundParser } = await import('../api/inbound-orders.mjs');
+  const sender = 'Facebook Marketplace <noreply@marketplace.facebook.com>';
+  const title = '8x8 Framed Blue Art Print';
+  const orderId = '12345678901234567';
+  const confirmation = [
+    'Congrats on your Marketplace order!',
+    '========================================',
+    title + '$13.00To be shipped',
+    'Generate prepaid label',
+    'https://seller.facebook.com/open/order/' + orderId + '/?referral_surface=c2c_seller_order_placed_email&listing_id=11111',
+  ].join('\n');
+  const label = [
+    "Your prepaid shipping label for Buyer's order is attached.",
+    '========================================',
+    title + '$13.00To be shipped',
+    'See order details',
+    'https://seller.facebook.com/open/order/' + orderId + '/?referral_surface=c2c_seller_shipping_label_created_email&listing_id=11111',
+    'Thanks, The Facebook Marketplace team',
+  ].join('\n');
+  for (const parse of [parseSaleEmail, inboundParser]) {
+    const [order] = parse(sender, 'New Marketplace order for ' + title, confirmation);
+    const [shipping] = parse(sender, 'Shipping label for your Marketplace order', label);
+    assert.equal(order.order_id, orderId);
+    assert.equal(shipping.order_id, orderId);
+    assert.equal(order.source_url, 'https://seller.facebook.com/open/order/' + orderId + '/');
+    assert.equal(shipping.source_url, order.source_url);
+    assert.equal(shipping.product_name, title);
+    assert.equal(shipping.sale_total, 13);
+    assert.equal(shipping.facebook_receipt_kind, 'label');
+    assert.equal(order.facebook_receipt_kind, 'confirmation');
+    assert.deepEqual(parse(sender, 'Your order needs to be shipped', label), []);
+    assert.deepEqual(parse(sender, 'Shipping label for your Marketplace order', label.replace('c2c_seller_shipping_label_created_email', 'unrelated')), []);
+  }
+});

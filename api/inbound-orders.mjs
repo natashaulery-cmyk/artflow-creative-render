@@ -4,6 +4,7 @@ import getRawBody from 'raw-body';
 import { Resend } from 'resend';
 import { isMercariSender, parseMercariSaleEmail, mercariProductImageUrl } from './_mercari-email.mjs';
 import { marketplaceImageUrl } from './_gmail-sales-core.mjs';
+import { facebookMarketplaceRows } from './_facebook-email.mjs';
 import { parseDepopSaleEmail } from './_depop-email.mjs';
 
 const { Pool } = pg;
@@ -184,57 +185,6 @@ function poshmarkRows(subject, text) {
   }];
 }
 
-function facebookMarketplaceRows(subject = '', text = '') {
-  const normalizedSubject = clean(subject).replace(/^(?:(?:fwd?|fw):\s*)+/i, '');
-  const subjectMatch = normalizedSubject.match(/^New Marketplace order for\s+(.+?)\s*$/i);
-  const shippingLabel = /^Shipping label for your Marketplace order$/i.test(normalizedSubject);
-  if (!subjectMatch && !shippingLabel) return [];
-
-  const orderId = clean(
-    String(text).match(/facebook\.com\/marketplace\/you\/shipping_orders\/(\d+)/i)?.[1]
-      || String(text).match(/\/marketplace\/you\/shipping_orders\/(\d+)/i)?.[1]
-      || ''
-  );
-  const sellerSale = /Congrats on your Marketplace order!/i.test(text) || /recent sale on Facebook/i.test(text);
-  const verifiedShippingLabel = shippingLabel
-    && Boolean(orderId)
-    && /prepaid shipping label for .+?'s order is attached/i.test(text)
-    && /To be shipped/i.test(text)
-    && sellerSale;
-  if (!sellerSale || (shippingLabel && !verifiedShippingLabel)) return [];
-
-  const title = clean(
-    subjectMatch?.[1]
-      || String(text).match(/={3,}\s*\n+\s*([^\n$]+?)\s*\$[\d,]+(?:\.\d{2})?\s*To be shipped/i)?.[1]
-      || String(text).match(/\n\s*([^\n$]+?)\s*\$[\d,]+(?:\.\d{2})?\s*To be shipped/i)?.[1]
-      || ''
-  ).replace(/[.!]+$/, '');
-  if (!title) return [];
-
-  const titleIndex = String(text).toLowerCase().indexOf(title.toLowerCase());
-  const nearbyText = titleIndex >= 0
-    ? String(text).slice(titleIndex + title.length, titleIndex + title.length + 240)
-    : String(text);
-  const priceText = nearbyText.match(/(?:US\s*)?\$\s*([\d,]+(?:\.\d{2})?)/i)?.[1]
-    || String(text).match(/(?:US\s*)?\$\s*([\d,]+(?:\.\d{2})?)/i)?.[1]
-    || '';
-  const saleTotal = Number(String(priceText).replace(/,/g, '')) || 0;
-  if (saleTotal <= 0) return [];
-
-  return [{
-    platform: 'Facebook Marketplace',
-    product_name: title,
-    quantity: 1,
-    size: sizeFromTitle(title),
-    sale_total: saleTotal,
-    unit_price: saleTotal,
-    buyer: shippingLabel
-      ? clean(String(text).match(/prepaid shipping label for\s+(.+?)'s order is attached/i)?.[1] || '')
-      : '',
-    order_id: orderId || null,
-    source_url: orderId ? `https://www.facebook.com/marketplace/you/shipping_orders/${orderId}/` : '',
-  }];
-}
 
 function firstAmount(text, patterns = []) {
   for (const pattern of patterns) {
@@ -317,7 +267,7 @@ export async function insertRows(client, businessId, emailId, receivedAt, rows) 
         WHERE business_id=$1 AND (
           source_email_id=$5 OR
           ($4::text IS NOT NULL AND $4::text<>'' AND order_id=$4::text AND platform=$3) OR
-          (platform=$3 AND lower(product_name)=lower($8) AND sale_date=$2 AND abs(COALESCE(sale_total,0)-$12)<0.01)
+          (platform=$3 AND lower(product_name)=lower($8) AND sale_date=$2 AND abs(COALESCE(sale_total,0)-$12)<0.01 AND ($3::text<>'Facebook Marketplace' OR COALESCE($4::text,'')='' OR COALESCE(order_id,'')=''))
         )
       )
       RETURNING base44_id,product_name,platform,sale_total
@@ -333,6 +283,7 @@ export async function insertRows(client, businessId, emailId, receivedAt, rows) 
         resend_email_id: emailId,
         ...(row.platform === 'Mercari' ? { mercari_selling_fee: sellingFee, mercari_earnings: row.earnings, ...(row.source_url ? { source_url: row.source_url } : {}) } : {}),
         ...(row.image_url ? { image_url: row.image_url } : {}),
+        ...(row.platform === 'Facebook Marketplace' && row.source_url ? { source_url: row.source_url } : {}),
         ...(row.depop_bundle ? {
           depop_bundle: true,
           bundle_item_count: row.bundle_item_count || row.quantity || 1,
