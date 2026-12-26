@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { pooledDatabaseUrl } from './_db.mjs';
+import { parseDepopSaleEmail } from './_depop-email.mjs';
 import { isMercariSender, parseMercariSaleEmail, mercariProductImageUrl } from './_mercari-email.mjs';
 
 const { Pool } = pg;
@@ -192,65 +193,6 @@ export function parsePoshmarkCancellation(subject = '', text = '') {
     : null;
 }
 
-function depopRows(subject, text) {
-  if (!/sale confirmation for\s+@/i.test(subject) || !/you've made a sale!/i.test(text)) return [];
-  const buyer = clean(subject.match(/sale confirmation for\s+@([^\.\s]+)/i)?.[1] || '');
-  const block = text.match(/Order details\s*\n([\s\S]*?)\n\s*Ship to\b/i)?.[1] || '';
-  if (!block) return [];
-
-  const lines = block.split('\n').map(clean).filter(Boolean);
-  const items = [];
-
-  for (let i = 0; i < lines.length - 1; i += 1) {
-    if (/^\$[\d,.]+$/.test(lines[i + 1]) && !/^\$/.test(lines[i])) {
-      // Depop's plain-text sale template prefixes the item name with the
-      // image alt text (for example, "image 4x4 Golden Girls Magnet").
-      // Keep that presentation label out of the imported product name.
-      const title = lines[i].replace(/^image\s+/i, '').trim();
-      const price = Number(lines[i + 1].slice(1).replace(/,/g, '')) || 0;
-      if (!title || !price) continue;
-      items.push({ title, price });
-      i += 1;
-    }
-  }
-
-  if (!items.length) return [];
-
-  if (items.length > 1) {
-    const subtotalText = text.match(/\bSubtotal\s*\n?\s*\$([\d,.]+)/i)?.[1] || '';
-    const summed = items.reduce((sum, item) => sum + item.price, 0);
-    const saleTotal = Number(String(subtotalText).replace(/,/g, '')) || Number(summed.toFixed(2));
-    const quantity = items.length;
-
-    return [{
-      platform: 'Depop',
-      product_name: `Bundle of ${quantity} items`,
-      quantity,
-      size: 'Other',
-      sale_total: saleTotal,
-      unit_price: Number((saleTotal / quantity).toFixed(2)),
-      buyer,
-      order_id: '',
-      depop_bundle: true,
-      bundle_item_count: quantity,
-      bundle_item_titles: items.map((item) => item.title),
-    }];
-  }
-
-  const item = items[0];
-  return [{
-    platform: 'Depop',
-    product_name: item.title,
-    quantity: 1,
-    size: sizeFromTitle(item.title),
-    sale_total: item.price,
-    unit_price: item.price,
-    buyer,
-    order_id: '',
-  }];
-}
-
-
 function facebookMarketplaceRows(subject = '', text = '') {
   const normalizedSubject = clean(subject).replace(/^(?:(?:fwd?|fw):\s*)+/i, '');
   const subjectMatch = normalizedSubject.match(/^New Marketplace order for\s+(.+?)\s*$/i);
@@ -426,7 +368,7 @@ export function parseSaleEmail(from, subject, text, trustedForwarder = false) {
   const email = addressOnly(from);
   if (email.endsWith('@vinted.com')) return vintedRows(subject, text);
   if (email.endsWith('@poshmark.com')) return poshmarkRows(subject, text);
-  if (email.endsWith('@alerts.depop.com') || email.endsWith('@ohhey.depop.com')) return depopRows(subject, text);
+  if (email.endsWith('@alerts.depop.com') || email.endsWith('@ohhey.depop.com')) return parseDepopSaleEmail(subject, text);
   if (email.endsWith('@ebay.com')) return ebayRows(subject, text);
   if (email.endsWith('@marketplace.facebook.com')) return facebookMarketplaceRows(subject, text);
   if (isMercariSender(email)) return parseMercariSaleEmail(subject, text);
@@ -691,15 +633,38 @@ export async function googleJson(accessToken, url) {
   return response.json();
 }
 
-const GMAIL_YEAR_START = `${new Date().getFullYear()}/01/01`;
-export const GMAIL_QUERIES = [
-  `from:no-reply@vinted.com subject:"You sold an item on Vinted" after:${GMAIL_YEAR_START}`,
-  `from:poshmark.com "just sold to" "on Poshmark" after:${GMAIL_YEAR_START}`,
-  `from:poshmark.com subject:"Please do not ship:" "was canceled" after:${GMAIL_YEAR_START}`,
-  `{from:alerts.depop.com from:ohhey.depop.com} subject:"Sale confirmation for" after:${GMAIL_YEAR_START}`,
-  `from:noreply@marketplace.facebook.com {subject:"New Marketplace order for" subject:"Shipping label for your Marketplace order"} after:${GMAIL_YEAR_START}`,
-  `from:no-reply@alerts.us.mercari.com subject:"made a sale" after:${GMAIL_YEAR_START}`,
-];
+// Search the displayed year/month when manually syncing an archive. Keep
+// December searchable in January as well, so November/December backlogs are
+// not cut off by a restart in the new calendar year.
+export function gmailQueriesForPeriod({ year = null, month = null } = {}, now = new Date()) {
+  const local = localDate(now);
+  const calendarYear = Number(local.slice(0, 4));
+  const calendarMonth = Number(local.slice(5, 7));
+  const y = Number(year);
+  const validYear = Number.isInteger(y) && y >= 1900 && y <= 2099;
+  const m = Number(month);
+  const validMonth = validYear && Number.isInteger(m) && m >= 1 && m <= 12;
+  const start = validYear
+    ? new Date(Date.UTC(y, validMonth ? m - 1 : 0, 1))
+    : new Date(Date.UTC(calendarMonth === 1 ? calendarYear - 1 : calendarYear, calendarMonth === 1 ? 11 : 0, 1));
+  const end = validYear ? new Date(Date.UTC(y, validMonth ? m : 12, 1)) : null;
+  // Gmail date operators use Pacific time; pad one date on each side so
+  // midnight sales are not missed. The saved sale date still uses localDate().
+  start.setUTCDate(start.getUTCDate() - 1);
+  if (end) end.setUTCDate(end.getUTCDate() + 1);
+  const dateKey = (d) => d.toISOString().slice(0, 10).replaceAll('-', '/');
+  const period = `after:${dateKey(start)}${end ? ` before:${dateKey(end)}` : ''}`;
+  return [
+    `from:no-reply@vinted.com subject:"You sold an item on Vinted" ${period}`,
+    `from:poshmark.com "just sold to" "on Poshmark" ${period}`,
+    `from:poshmark.com subject:"Please do not ship:" "was canceled" ${period}`,
+    `{from:alerts.depop.com from:ohhey.depop.com} {subject:"Sale confirmation for" subject:"made a sale on Depop"} ${period}`,
+    `from:noreply@marketplace.facebook.com {subject:"New Marketplace order for" subject:"Shipping label for your Marketplace order"} ${period}`,
+    `from:no-reply@alerts.us.mercari.com subject:"made a sale" ${period}`,
+  ];
+}
+
+export const GMAIL_QUERIES = gmailQueriesForPeriod();
 
 async function listMessageIds(accessToken, queries = GMAIL_QUERIES) {
   // A short, rotating search across marketplaces keeps one busy marketplace
@@ -916,7 +881,7 @@ async function archiveLegacyDepopBundleRows(client, businessId, messageId, rows)
 // Sync one Gmail mailbox into the given business workspace. Returns the counts
 // the callers aggregate for their status responses. Permission problems are
 // reported via reconnectRequired instead of throwing; other errors bubble up.
-export async function syncGmailAccount(client, business, accessToken, { force = false, depopPhotosOnly = false } = {}) {
+export async function syncGmailAccount(client, business, accessToken, { force = false, depopPhotosOnly = false, saleYear = null, saleMonth = null } = {}) {
   const result = { matched: 0, scanned: 0, parsed: 0, imported: 0, canceled: 0, reconnectRequired: false, throttled: false, gmailAddress: '' };
   if (!business?.base44_id) return result;
 
@@ -995,10 +960,11 @@ export async function syncGmailAccount(client, business, accessToken, { force = 
 
   // If a full repair batch is already known, skip the expensive mailbox list
   // queries on this run. The next automatic/manual sync continues the backlog.
-  const depopQueries = GMAIL_QUERIES.filter((query) => query.includes('depop.com'));
+  const queries = gmailQueriesForPeriod({ year: saleYear, month: saleMonth });
+  const depopQueries = queries.filter((query) => query.includes('depop.com'));
   const messageIds = !force && repairMessageIds.length >= 200
     ? []
-    : await listMessageIds(accessToken, depopPhotosOnly ? depopQueries : GMAIL_QUERIES);
+    : await listMessageIds(accessToken, depopPhotosOnly ? depopQueries : queries);
 
   const completed = await client.query(`
     SELECT message_id

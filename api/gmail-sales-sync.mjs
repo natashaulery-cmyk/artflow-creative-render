@@ -36,6 +36,14 @@ export default async function handler(req, res) {
 
     const force = req.method === 'POST' && Boolean(req.body?.force);
     const depopPhotosOnly = req.method === 'POST' && req.body?.depop_photos_only === true;
+    const saleYear = force ? req.body?.sale_year : null;
+    const saleMonth = force ? req.body?.sale_month : null;
+    if (saleYear != null && (!Number.isInteger(saleYear) || saleYear < 1900 || saleYear > 2099)) {
+      return res.status(400).json({ error: 'Invalid sales year' });
+    }
+    if (saleMonth != null && (!saleYear || !Number.isInteger(saleMonth) || saleMonth < 1 || saleMonth > 12)) {
+      return res.status(400).json({ error: 'Invalid sales month' });
+    }
     const depopPhotoStats = async () => {
       const result = await client.query(`
         SELECT count(*)::int AS total,
@@ -112,7 +120,7 @@ export default async function handler(req, res) {
     for (const account of googleAccounts) {
       try {
         const accessToken = await accessTokenForAccount(req, account.id);
-        const result = await syncGmailAccount(client, business, accessToken, { force, depopPhotosOnly });
+        const result = await syncGmailAccount(client, business, accessToken, { force, depopPhotosOnly, saleYear, saleMonth });
         if (result.reconnectRequired) {
           permissionErrors += 1;
           continue;
@@ -193,6 +201,7 @@ export default async function handler(req, res) {
       scanned,
       parsed,
       imported,
+      throttled: rateLimited,
       message: imported > 0
         ? `Imported ${imported} new sale${imported === 1 ? '' : 's'} from Gmail.`
         : 'Gmail sales are up to date.',

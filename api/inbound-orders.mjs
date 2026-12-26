@@ -4,6 +4,7 @@ import getRawBody from 'raw-body';
 import { Resend } from 'resend';
 import { isMercariSender, parseMercariSaleEmail, mercariProductImageUrl } from './_mercari-email.mjs';
 import { marketplaceImageUrl } from './_gmail-sales-core.mjs';
+import { parseDepopSaleEmail } from './_depop-email.mjs';
 
 const { Pool } = pg;
 const pool = new Pool({
@@ -183,65 +184,6 @@ function poshmarkRows(subject, text) {
   }];
 }
 
-function depopRows(subject, text) {
-  if (!/sale confirmation for\s+@/i.test(subject) || !/you've made a sale!/i.test(text)) return [];
-  const buyer = clean(subject.match(/sale confirmation for\s+@([^\.\s]+)/i)?.[1] || '');
-  const block = text.match(/Order details\s*\n([\s\S]*?)\n\s*Ship to\b/i)?.[1] || '';
-  if (!block) return [];
-  const lines = block.split('\n').map(clean).filter(Boolean);
-  const items = [];
-  for (let i = 0; i < lines.length - 1; i += 1) {
-    if (/^\$[\d,.]+$/.test(lines[i + 1]) && !/^\$/.test(lines[i])) {
-      // Depop's plain-text sale template prefixes the item name with the
-      // image alt text (for example, "image 4x4 Golden Girls Magnet").
-      // Keep that presentation label out of the imported product name.
-      const title = lines[i].replace(/^image\s+/i, '').trim();
-      const price = Number(lines[i + 1].slice(1).replace(/,/g, '')) || 0;
-      if (!title || !price) continue;
-      items.push({ title, price });
-      i += 1;
-    }
-  }
-
-  if (!items.length) return [];
-
-  // A Depop bundle is one sale and must stay one order. Saving every product
-  // as a separate order overstates the order count and loses the bundle's
-  // gross subtotal when this message arrives through the forwarding webhook.
-  if (items.length > 1) {
-    const subtotalText = text.match(/\bSubtotal\s*\n?\s*\$([\d,.]+)/i)?.[1] || '';
-    const summed = items.reduce((sum, item) => sum + item.price, 0);
-    const saleTotal = Number(String(subtotalText).replace(/,/g, '')) || Number(summed.toFixed(2));
-    const quantity = items.length;
-
-    return [{
-      platform: 'Depop',
-      product_name: `Bundle of ${quantity} items`,
-      quantity,
-      size: 'Other',
-      sale_total: saleTotal,
-      unit_price: Number((saleTotal / quantity).toFixed(2)),
-      buyer,
-      order_id: null,
-      depop_bundle: true,
-      bundle_item_count: quantity,
-      bundle_item_titles: items.map((item) => item.title),
-    }];
-  }
-
-  const item = items[0];
-  return [{
-    platform: 'Depop',
-    product_name: item.title,
-    quantity: 1,
-    size: sizeFromTitle(item.title),
-    sale_total: item.price,
-    unit_price: item.price,
-    buyer,
-    order_id: null,
-  }];
-}
-
 function facebookMarketplaceRows(subject = '', text = '') {
   const normalizedSubject = clean(subject).replace(/^(?:(?:fwd?|fw):\s*)+/i, '');
   const subjectMatch = normalizedSubject.match(/^New Marketplace order for\s+(.+?)\s*$/i);
@@ -336,7 +278,7 @@ export function parseSaleEmail(from, subject, text) {
   const email = addressOnly(from);
   if (email.endsWith('@vinted.com')) return vintedRows(subject, text);
   if (email.endsWith('@poshmark.com')) return poshmarkRows(subject, text);
-  if (email.endsWith('@alerts.depop.com') || email.endsWith('@ohhey.depop.com')) return depopRows(subject, text);
+  if (email.endsWith('@alerts.depop.com') || email.endsWith('@ohhey.depop.com')) return parseDepopSaleEmail(subject, text);
   if (email.endsWith('@ebay.com')) return ebayRows(subject, text);
   if (email.endsWith('@marketplace.facebook.com')) return facebookMarketplaceRows(subject, text);
   if (isMercariSender(email)) return parseMercariSaleEmail(subject, text);

@@ -210,7 +210,11 @@ export default function Orders() {
         return { response, data: await response.json().catch(() => ({})) };
       };
 
-      const gmail = await runSync("/api/gmail-sales-sync", { force: true });
+      const gmail = await runSync("/api/gmail-sales-sync", {
+        force: true,
+        sale_year: year,
+        ...(monthFilter === "All" ? {} : { sale_month: Number(monthFilter.slice(5, 7)) }),
+      });
       const yahoo = await runSync("/api/yahoo-mail", { action: "sync" });
       const ebay = await runSync("/api/ebay-official", { action: "sync" });
       const results = [gmail, yahoo, ebay];
@@ -224,19 +228,20 @@ export default function Orders() {
 
       await reloadOrders();
 
+      const gmailSaved = Number(gmail.data?.imported || 0);
       const ebaySaved = Number(ebay.data?.saved || 0);
-      if (ebaySaved > 0) {
-        toast.success("Sales are up to date", {
-          description: `${ebaySaved} new eBay order${ebaySaved === 1 ? "" : "s"} imported.`,
+      if (gmail.data?.throttled) {
+        toast.info("Gmail syncing paused temporarily", { description: "Try Sync All Sales Now again in a few minutes." });
+      } else if (!gmail.response.ok && gmail.data?.error) {
+        toast.info("Gmail sales need attention", { description: gmail.data.error });
+      } else if (gmailSaved + ebaySaved > 0) {
+        toast.success("Sales imported", {
+          description: `${gmailSaved} Gmail and ${ebaySaved} eBay order records processed.`,
         });
       } else if (results.some(({ response }) => response.ok)) {
-        toast.success("Sales are up to date", {
-          description: "Gmail, Yahoo, and eBay were checked.",
-        });
+        toast.success("Sales are up to date", { description: "Connected sales sources were checked." });
       } else {
-        const message = results
-          .map(({ data }) => data?.error)
-          .find(Boolean);
+        const message = results.map(({ data }) => data?.error).find(Boolean);
         toast.info(message || "No connected sales source needed an update.");
       }
     } catch (e) {
