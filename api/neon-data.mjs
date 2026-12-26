@@ -213,7 +213,7 @@ async function countBusinessRows(client, table, ids, email, archivedColumn = fal
   return result.rows[0]?.count || 0;
 }
 
-async function listOrders(client, session) {
+async function listOrders(client, session, year = null) {
   const { ids, email } = await existingWorkspace(client, session.user);
   const listingScopes = Array.from(new Set([`user:${session.user.id}`, ...ids]));
   const result = await client.query(
@@ -242,7 +242,7 @@ async function listOrders(client, session) {
          ) AS dedupe_title
        FROM artflow.orders o
        WHERE o.archived IS NOT TRUE
-         AND left(COALESCE(o.sale_date,''),4)=to_char(CURRENT_DATE,'YYYY')
+         AND left(COALESCE(o.sale_date,''),4)=COALESCE($4::text, to_char(CURRENT_DATE,'YYYY'))
          AND NOT (
            lower(COALESCE(o.platform,''))='ebay'
            AND COALESCE(o.sync_source,'')='yahoo_direct_sales'
@@ -517,7 +517,7 @@ async function listOrders(client, session) {
      FROM deduped_orders
      ORDER BY sale_date DESC NULLS LAST, created_date DESC NULLS LAST
      LIMIT 10000`,
-    [ids, email, listingScopes]
+    [ids, email, listingScopes, year]
   );
   const depopRows = result.rows.filter((row) => String(row.platform || "").toLowerCase() === "depop");
   if (depopRows.length) {
@@ -1357,7 +1357,13 @@ export default async function handler(req, res) {
     }
     if (op === 'summary') return res.status(200).json(await summary(client, session));
     if (op === 'advisor') return res.status(200).json(await advisorSnapshot(client, session));
-    if (op === 'orders') return res.status(200).json({ orders: await listOrders(client, session) });
+    if (op === 'orders') {
+      const year = req.query?.year;
+      if (year !== undefined && (typeof year !== 'string' || !/^(19|20)\d{2}$/.test(year))) {
+        return res.status(400).json({ error: 'Invalid order year' });
+      }
+      return res.status(200).json({ orders: await listOrders(client, session, year ?? null) });
+    }
     if (op === 'expenses') return res.status(200).json({ expenses: await listExpenses(client, session) });
     if (op === 'inventory') return res.status(200).json({ inventory: await listInventory(client, session) });
     if (op === 'listings') return res.status(200).json({ listings: await listMarketplaceListings(client, session) });

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { orderBelongsToYear } from "./orderYears";
 
 const finiteNumber = (value, fallback = 0) => {
   const n = Number(value);
@@ -47,14 +48,23 @@ const normalizeOrderRecord = (record) => {
   };
 };
 
-export function useOrders() {
+export function useOrders(year = null) {
   const [records, setRecords] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loadedYear, setLoadedYear] = useState(undefined);
+  const [error, setError] = useState(null);
+  const latestRequest = useRef(0);
+  const activeYear = useRef(year);
+  activeYear.current = year;
   const reload = useCallback(async (_options = {}) => {
+    const requestedYear = activeYear.current;
+    const requestId = ++latestRequest.current;
+    const isCurrent = () => requestId === latestRequest.current && requestedYear === activeYear.current;
     try {
       // Connector syncing is owned by AuthContext so every screen reads the same
       // Neon snapshot without starting duplicate Gmail/Tracker jobs.
-      const response = await fetch("/api/neon-data?op=orders", {
+      const query = new URLSearchParams({ op: "orders" });
+      if (requestedYear != null) query.set("year", String(requestedYear));
+      const response = await fetch(`/api/neon-data?${query.toString()}`, {
         credentials: "include",
         cache: "no-store",
       });
@@ -66,12 +76,20 @@ export function useOrders() {
       }
       if (!response.ok) throw new Error(data.error || `Neon orders ${response.status}`);
       const orders = Array.isArray(data.orders) ? data.orders.map(normalizeOrderRecord) : [];
-      setRecords(orders.filter((order) => order?.archived !== true));
+      if (isCurrent()) {
+        setRecords(orders.filter((order) =>
+          order?.archived !== true && (requestedYear == null || orderBelongsToYear(order, requestedYear))
+        ));
+        setError(null);
+      }
     } catch (error) {
       console.error("Failed to load business orders:", error);
-      setRecords([]);
+      if (isCurrent()) {
+        setRecords([]);
+        setError(error);
+      }
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoadedYear(requestedYear);
     }
   }, []);
 
@@ -84,8 +102,9 @@ export function useOrders() {
     window.addEventListener("artflow:data-synced", onSynced);
     return () => {
       window.removeEventListener("artflow:data-synced", onSynced);
+      latestRequest.current += 1;
     };
-  }, [reload]);
+  }, [reload, year]);
 
   const setOrderShipped = useCallback(async (id, shipped) => {
     const shippedAt = shipped ? new Date().toISOString() : null;
@@ -120,5 +139,12 @@ export function useOrders() {
     }
   }, []);
 
-  return { records, loading, reload, setOrderShipped };
+  const loading = loadedYear !== year;
+  return {
+    records: loading ? [] : records,
+    loading,
+    error: loading ? null : error,
+    reload,
+    setOrderShipped,
+  };
 }

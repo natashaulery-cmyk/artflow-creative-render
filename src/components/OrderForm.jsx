@@ -6,11 +6,12 @@ import { calculateOrderCosts } from "@/lib/orderCost";
 import { useMarketplacePreferences } from "@/lib/useMarketplacePreferences";
 import { toast } from "sonner";
 import Field from "@/components/Field";
+import { defaultOrderDate, localSaleDate } from "@/lib/orderYears";
 
 const sizes = ["4x4", "4x6", "5x7", "8x8", "8x10", "11x14"];
 
 const empty = {
-  sale_date: new Date().toISOString().slice(0, 10),
+  sale_date: localSaleDate(),
   platform: "Vinted",
   order_id: "",
   product_name: "",
@@ -21,12 +22,16 @@ const empty = {
   total_cost: "",
 };
 
-export default function OrderForm({ open, onClose, inventoryCosts }) {
+export default function OrderForm({ open, onClose, inventoryCosts, orderYear = null }) {
   const { selected: trackedSites } = useMarketplacePreferences();
   const [form, setForm] = useState(empty);
   const [saving, setSaving] = useState(false);
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  useEffect(() => {
+    if (open) setForm((current) => ({ ...current, sale_date: defaultOrderDate(orderYear) }));
+  }, [open, orderYear]);
 
   useEffect(() => {
     if (!open) return;
@@ -38,6 +43,10 @@ export default function OrderForm({ open, onClose, inventoryCosts }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!form.sale_date || (orderYear != null && form.sale_date.slice(0, 4) !== String(orderYear))) {
+      toast.error(orderYear == null ? "Choose a sale date" : `Choose a sale date in ${orderYear}`);
+      return;
+    }
     if (!form.platform || !trackedSites.includes(form.platform)) {
       toast.error("Choose a marketplace in Account first");
       return;
@@ -77,7 +86,7 @@ export default function OrderForm({ open, onClose, inventoryCosts }) {
         await neonEntities.update("InventoryCost", inv.id, { quantity_on_hand: newQty });
       }
       toast.success("Order added");
-      setForm({ ...empty, sale_date: new Date().toISOString().slice(0, 10) });
+      setForm({ ...empty, sale_date: defaultOrderDate(orderYear) });
       onClose();
     } catch (err) {
       toast.error("Could not save order");
@@ -106,7 +115,7 @@ export default function OrderForm({ open, onClose, inventoryCosts }) {
           >
             <div className="w-12 h-1.5 rounded-full bg-[hsl(var(--border))] mx-auto mb-5" />
             <div className="flex items-center justify-between mb-5">
-              <h2 className="font-heading text-2xl text-foreground">Add Order</h2>
+              <h2 className="font-heading text-2xl text-foreground">{orderYear == null ? "Add Order" : `Add ${orderYear} Order`}</h2>
               <button
                 onClick={onClose}
                 className="w-9 h-9 rounded-full bg-muted flex items-center justify-center"
@@ -205,6 +214,9 @@ export default function OrderForm({ open, onClose, inventoryCosts }) {
               <Field label="Sale Date">
                 <input
                   type="date"
+                  required
+                  min={orderYear == null ? undefined : `${orderYear}-01-01`}
+                  max={orderYear == null ? undefined : `${orderYear}-12-31`}
                   value={form.sale_date}
                   onChange={(e) => set("sale_date", e.target.value)}
                   className="form-input"

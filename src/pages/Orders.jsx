@@ -2,7 +2,8 @@ import React, { useState, useMemo, useEffect } from "react";
 import { Search, Plus, RefreshCw, ExternalLink, Smartphone, Image as ImageIcon } from "lucide-react";
 import { useEntity } from "@/lib/useBusinessData";
 import { useOrders } from "@/lib/useOrders";
-import { formatMoney, formatDate, currentMonthKey, monthShort } from "@/lib/format";
+import { activeOrderYear, orderYearOptions, selectedOrderYear, monthKeysForYear } from "@/lib/orderYears";
+import { formatMoney, formatDate, monthShort } from "@/lib/format";
 import { EmptyRow } from "@/components/Cards";
 import OrderForm from "@/components/OrderForm";
 import ProfitScoreBadge from "@/components/ProfitScoreBadge";
@@ -71,7 +72,11 @@ function OrderThumbnail({ src, alt, fallbackSrc = "", secondaryFallbackSrc = "" 
 }
 
 export default function Orders() {
-  const { records: orders, reload: reloadOrders, setOrderShipped } = useOrders();
+  const { pathname, search: locationSearch } = useLocation();
+  const navigate = useNavigate();
+  const activeYear = activeOrderYear();
+  const year = selectedOrderYear(new URLSearchParams(locationSearch).get("year"), activeYear);
+  const { records: orders, loading: ordersLoading, error: ordersError, reload: reloadOrders, setOrderShipped } = useOrders(year);
   const { selected: trackedSites, configured: sitesConfigured, loading: sitesLoading } = useMarketplacePreferences();
   // Connection preferences decide which marketplaces sync; they do not remove
   // historical sales that are already part of the business ledger.
@@ -120,8 +125,6 @@ export default function Orders() {
   const refresh = async () => {
     await reloadOrders();
   };
-  const { pathname, search: locationSearch } = useLocation();
-  const navigate = useNavigate();
   const [platformFilter, setPlatformFilter] = useState("All");
   const [monthFilter, setMonthFilter] = useState("All");
   const [search, setSearch] = useState("");
@@ -277,16 +280,15 @@ export default function Orders() {
     }
   };
 
-  // Build the month list from real order history (plus the current month),
-  // sorted newest-first so the most recent month — August — always leads
-  // instead of a hardcoded January start.
-  const months = useMemo(() => {
-    const set = new Set([currentMonthKey()]);
-    activeOrders.forEach((o) => {
-      if (o.sale_date) set.add(o.sale_date.slice(0, 7));
-    });
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [activeOrders]);
+  const months = useMemo(() => monthKeysForYear(year), [year]);
+
+  const chooseYear = (nextYear) => {
+    if (nextYear === year) return;
+    setMonthFilter("All");
+    setPlatformFilter("All");
+    setSearch("");
+    navigate(nextYear === activeYear ? "/orders" : `/orders?year=${nextYear}`);
+  };
 
   const isBundle = (o) => /bundle/i.test(o.product_name || "");
   const visiblePlatformTabs = useMemo(() => {
@@ -415,8 +417,23 @@ export default function Orders() {
   return (
     <div className="space-y-5">
       <PullToRefresh onRefresh={refresh} />
-      <PageHeader title="Orders" subtitle="Sold items across platforms" />
-      <SyncStatus totalOrders={activeOrders.length} />
+      <PageHeader title="Orders" subtitle={year === activeYear ? `${year} sales across platforms` : `${year} archive`} />
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Order year">
+        {orderYearOptions(activeYear).map((option) => (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={year === option}
+            onClick={() => chooseYear(option)}
+            className={`flex-1 min-w-[8rem] rounded-2xl px-4 py-3 text-sm font-semibold border border-[hsl(var(--border))] ${year === option
+              ? "bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+              : "bg-card text-foreground"}`}
+          >
+            {option}{option === activeYear ? " Orders" : " Archive"}
+          </button>
+        ))}
+      </div>
+      <SyncStatus totalOrders={ordersLoading || ordersError ? null : activeOrders.length} />
 
       <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1">
         <button
@@ -447,15 +464,15 @@ export default function Orders() {
       <div className="grid grid-cols-3 gap-2">
         <div className="pastel-lavender rounded-2xl p-4 border border-[hsl(var(--border))]">
           <p className="text-[10px] font-semibold text-muted-foreground uppercase">Sales</p>
-          <p className="font-heading text-lg mt-1 text-foreground">{formatMoney(summary.sales)}</p>
+          <p className="font-heading text-lg mt-1 text-foreground">{ordersLoading || ordersError ? "—" : formatMoney(summary.sales)}</p>
         </div>
         <div className="pastel-blue rounded-2xl p-4 border border-[hsl(var(--border))]">
           <p className="text-[10px] font-semibold text-muted-foreground uppercase">Orders</p>
-          <p className="font-heading text-lg mt-1 text-foreground">{summary.count}</p>
+          <p className="font-heading text-lg mt-1 text-foreground">{ordersLoading || ordersError ? "—" : summary.count}</p>
         </div>
         <div className="pastel-mint rounded-2xl p-4 border border-[hsl(var(--border))]">
           <p className="text-[10px] font-semibold text-muted-foreground uppercase">Profit</p>
-          <p className="font-heading text-lg mt-1 text-foreground">{formatMoney(summary.profit)}</p>
+          <p className="font-heading text-lg mt-1 text-foreground">{ordersLoading || ordersError ? "—" : formatMoney(summary.profit)}</p>
         </div>
       </div>
 
@@ -537,14 +554,22 @@ export default function Orders() {
         </button>
       )}
 
-      {!sitesLoading && !sitesConfigured && activeOrders.length === 0 && (
+      {!ordersLoading && !ordersError && !sitesLoading && !sitesConfigured && activeOrders.length === 0 && (
         <div className="rounded-2xl bg-muted p-4 text-sm text-muted-foreground">
           Choose the marketplaces you sell on in Account before starting sales tracking.
         </div>
       )}
 
       <div className="space-y-2">
-        {filtered.length === 0 && sitesConfigured && <EmptyRow text="No orders match your filters" />}
+        {ordersLoading && <EmptyRow text={`Loading ${year} orders…`} />}
+        {!ordersLoading && ordersError && (
+          <div className="rounded-2xl border border-[hsl(var(--border))] bg-card p-4 text-sm">
+            Could not load {year} orders. <button type="button" onClick={() => reloadOrders()} className="underline font-semibold">Try again</button>
+          </div>
+        )}
+        {!ordersLoading && !ordersError && filtered.length === 0 && (
+          <EmptyRow text={activeOrders.length === 0 ? `No orders recorded for ${year} yet` : "No orders match your filters"} />
+        )}
         {filtered.map((o) => {
           const sourceUrl = orderSourceUrl(o);
           const saleRecorded = hasRecordedSaleAmount(o);
@@ -652,6 +677,7 @@ export default function Orders() {
         open={formOpen}
         onClose={closeForm}
         inventoryCosts={inventoryCosts}
+        orderYear={year}
       />
     </div>
   );
