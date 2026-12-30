@@ -15,7 +15,7 @@ export default function Support() {
           <section>
             <h2 className="text-xl font-semibold mb-2">Getting help</h2>
             <p>
-              If you have trouble signing in, syncing marketplace sales, importing business expenses, managing inventory, or viewing reports, email{" "}
+              If you have trouble signing in, syncing marketplace sales, importing business expenses, managing products, or viewing reports, email{" "}
               <a href="mailto:help@artflowcreative.com" className="text-primary font-semibold hover:underline">
                 help@artflowcreative.com
               </a>.

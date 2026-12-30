@@ -34,7 +34,6 @@ export default function Expenses() {
     if (nextMonth !== "All") next.set("month", nextMonth);
     navigate(`/expenses${next.size ? `?${next}` : ""}`);
   };
-  const { records: inventoryCosts } = useEntity("InventoryCost", "size");
   const { records: orders } = useOrders(year);
   const pending = useMemo(() => records.filter((e) => e?.status === "pending"), [records]);
   const approved = useMemo(() => records.filter((expense) => isApprovedExpense(expense) && expenseBelongsToYear(expense, year)), [records, year]);
@@ -164,25 +163,6 @@ export default function Expenses() {
     }
   };
 
-  const frameItems = useMemo(
-    () =>
-      inventoryCosts
-        .filter((i) => (i.category || "Frame") === "Frame")
-        .map((i) => ({
-          size: i.size,
-          qty: i.quantity_on_hand || 0,
-          unit: i.base_item_cost || 0,
-          total: +(((i.base_item_cost || 0) * (i.quantity_on_hand || 0)).toFixed(2)),
-        }))
-        .filter((f) => f.qty > 0),
-    [inventoryCosts]
-  );
-
-  const frameTotal = useMemo(
-    () => frameItems.reduce((s, f) => s + f.total, 0),
-    [frameItems]
-  );
-
   const categorized = useMemo(() => {
     return approved.filter((e) => filter === "All" || e.category === filter);
   }, [approved, filter]);
@@ -305,38 +285,6 @@ export default function Expenses() {
           ))}
         </div>
       </section>
-
-      {month === "All" && filter === "All" && frameItems.length > 0 && (
-        <section>
-          <div className="flex items-center justify-between mb-2 px-1">
-            <div>
-              <h2 className="font-heading text-base">Frame Inventory on Hand</h2>
-              <p className="text-[11px] text-muted-foreground">Asset value — not added again to expenses</p>
-            </div>
-            <span className="text-sm text-foreground">
-              {formatMoney(frameTotal)}
-            </span>
-          </div>
-          <div className="space-y-2">
-            {frameItems.map((f) => (
-              <div
-                key={f.size}
-                className="bg-card rounded-2xl p-4 border border-[hsl(var(--border))] flex items-center justify-between"
-              >
-                <div className="min-w-0">
-                  <p className="font-medium truncate">Frames — {f.size}</p>
-                  <p className="text-xs text-muted-foreground">
-                    <span className="text-foreground">{f.qty}</span> on hand × <span className="text-foreground">{formatMoney(f.unit)}</span>
-                  </p>
-                </div>
-                <div className="text-right ml-3 shrink-0">
-                  <p className="font-heading text-base">{formatMoney(f.total)}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
       {!expensesLoading && visible.length === 0 && <EmptyRow text={`No approved expenses for ${periodLabel}${filter === "All" ? "" : " in this category"}`} />}
       {expensesLoading && <EmptyRow text="Loading expenses…" />}

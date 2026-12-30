@@ -5,7 +5,6 @@ import {
   LayoutDashboard,
   ShoppingCart,
   Receipt,
-  Package,
   BarChart3,
   CalendarDays,
   Settings,
@@ -24,7 +23,6 @@ import {
 import BottomNav from "@/components/BottomNav";
 import Dashboard from "@/pages/Dashboard";
 import Orders from "@/pages/Orders";
-import Inventory from "@/pages/Inventory";
 import Expenses from "@/pages/Expenses";
 import Logo from "@/components/Logo";
 import { useAuth } from "@/lib/AuthContext";
@@ -33,7 +31,6 @@ import SyncStatus from "@/components/SyncStatus";
 const tabs = [
   { path: "/dashboard", Comp: Dashboard },
   { path: "/orders", Comp: Orders },
-  { path: "/inventory", Comp: Inventory },
   { path: "/expenses", Comp: Expenses },
 ];
 
@@ -43,7 +40,6 @@ const navItems = [
   { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
   { label: "Orders", to: "/orders", icon: ShoppingCart },
   { label: "Expenses", to: "/expenses", icon: Receipt },
-  { label: "Inventory", to: "/inventory", icon: Package },
   { label: "Budget", to: "/budget", icon: Wallet },
   { label: "Reports", to: "/reports", icon: BarChart3 },
   { label: "Average Order Cost", to: "/average-order-cost", icon: BarChart3 },

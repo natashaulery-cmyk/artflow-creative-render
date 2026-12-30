@@ -75,7 +75,7 @@ export default function AverageOrderCost() {
       <p>Includes recorded frames, paper, ink and packaging costs. A selected month shows only that month’s costs. The three-month view divides its total costs by 3 to estimate a monthly reserve. General expenses are excluded to avoid counting supplies twice.</p>
       {!loading && !costs.count && <p>No orders found for this period.</p>}
       {!loading && costs.missing > 0 && <p role="status">{costs.missing} order rows have no positive cost recorded. The estimate may be low; add their costs before relying on this amount.</p>}
-      <Link to="/inventory" className="inline-block underline">Review supply costs in Inventory</Link>
+      <Link to="/orders" className="inline-block underline">Review recorded order costs</Link>
     </section>
   </div>;
 }

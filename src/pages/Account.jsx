@@ -109,7 +109,7 @@ export default function Account() {
       <section className="bg-card rounded-3xl p-5 border border-[hsl(var(--border))]">
         <h2 className="font-heading text-lg mb-1 flex items-center gap-2"><LifeBuoy className="w-5 h-5" /> Support</h2>
         <p className="text-sm text-muted-foreground mb-4">
-          Get help with sales, expenses, inventory, reports, or your account.
+          Get help with sales, expenses, reports, or your account.
         </p>
         <a
           href="mailto:help@artflowcreative.com"

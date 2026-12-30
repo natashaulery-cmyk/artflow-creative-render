@@ -3,7 +3,6 @@ import { useNavigate, useLocation } from "react-router-dom";
 import {
   Home,
   ShoppingBag,
-  Package,
   Receipt,
   MoreHorizontal,
   Calendar as CalendarIcon,
@@ -19,7 +18,6 @@ import {
 const primary = [
   { label: "Home", to: "/dashboard", icon: Home },
   { label: "Orders", to: "/orders", icon: ShoppingBag },
-  { label: "Inventory", to: "/inventory", icon: Package },
   { label: "Expenses", to: "/expenses", icon: Receipt },
 ];
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ShoppingBag, Receipt, Package, MoreHorizontal, RefreshCw, Home, Car, Palette, UserRound, BarChart3, Calculator, CalendarDays, Target, Save, TrendingUp, BadgeDollarSign, WalletCards, PiggyBank, ArrowRight, ArrowUpRight, Activity, Plus } from "lucide-react";
+import { ShoppingBag, Receipt, MoreHorizontal, RefreshCw, Home, Car, Palette, UserRound, BarChart3, Calculator, CalendarDays, Target, Save, TrendingUp, BadgeDollarSign, WalletCards, PiggyBank, ArrowRight, ArrowUpRight, Activity, Plus } from "lucide-react";
 
 const MiniArt = ({ variant = 1 }) => {
   const classes = {
@@ -100,11 +100,10 @@ function PreviewHero({ compact = false, onTabChange }) {
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-4 gap-2">
+        <div className="mt-5 grid grid-cols-3 gap-2">
           {[
             ["Orders", "Orders", ShoppingBag, false],
             ["Expenses", "Expenses", Receipt, false],
-            ["Inventory", "Inventory", Package, false],
             ["More", "More", MoreHorizontal, true],
           ].map(([label, target, Icon, accent]) => (
             <button
@@ -332,78 +331,6 @@ function PreviewOrders() {
   );
 }
 
-function PreviewInventoryItem({ title, category, size, base, unit, qty, image = 1, tone = "normal" }) {
-  const cardTone =
-    tone === "low"
-      ? "bg-amber-50 border-amber-200"
-      : tone === "out"
-      ? "bg-rose-50 border-rose-200"
-      : "bg-white border-[#e7e2eb]";
-
-  return (
-    <div className={`rounded-[20px] border p-3 shadow-sm ${cardTone}`}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-start gap-2">
-          <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
-            <MiniArt variant={image} />
-          </div>
-          <div className="min-w-0">
-            <div className="mb-1 flex items-center gap-1">
-              <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[5.5px] font-bold uppercase text-slate-500">{category}</span>
-              {size && <span className="text-[6px] text-slate-500">{size}</span>}
-            </div>
-            <p className="truncate text-[9px] font-black text-slate-900">{title}</p>
-            <p className="mt-1 text-[6.5px] text-slate-600">Base {base} · Unit cost {unit}</p>
-          </div>
-        </div>
-        <div className="flex gap-1">
-          <span className="grid h-7 w-7 place-items-center rounded-full border border-rose-200 bg-white text-[10px] text-rose-600">×</span>
-          <span className="grid h-7 w-7 place-items-center rounded-full bg-white text-[9px] text-slate-500">✎</span>
-        </div>
-      </div>
-
-      <div className="mt-3 flex items-end justify-between">
-        <div>
-          <p className="text-[5.5px] font-bold uppercase text-slate-400">On Hand</p>
-          <p className="text-[14px] font-black text-slate-900">{qty}</p>
-          {tone === "low" && <p className="text-[5.5px] font-bold text-amber-700">Low stock</p>}
-          {tone === "out" && <p className="text-[5.5px] font-bold text-rose-700">Out of stock</p>}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className="grid h-8 w-8 place-items-center rounded-full border border-slate-200 bg-white text-[13px]">−</span>
-          <span className="grid h-8 w-8 place-items-center rounded-full bg-[#d63bea] text-[13px] font-bold text-white">+</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function PreviewInventory() {
-  return (
-    <div>
-      <PreviewSectionHeader title="Inventory" subtitle="Stock across all categories" />
-      <div className="mb-3 grid grid-cols-3 gap-1.5">
-        {[["ALL", "4"], ["PACKAGING", "1"], ["SUPPLIES", "3"]].map(([label, count], i) => (
-          <div key={label} className={`flex h-14 flex-col items-center justify-center rounded-2xl border ${i === 0 ? "border-transparent bg-[#d63bea] text-white" : "border-slate-200 bg-white text-slate-700"}`}>
-            <p className="text-[5.5px] font-bold tracking-wide">{label}</p>
-            <p className="mt-1 text-[12px] font-black">{count}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="space-y-2">
-        <PreviewInventoryItem title="5x7 Art Prints" category="Print" size="5x7" base="$1.50" unit="$1.99" qty="32" image={2} />
-        <PreviewInventoryItem title="Rigid Mailers" category="Packaging" size="" base="$0.40" unit="$0.40" qty="46" image={4} />
-        <PreviewInventoryItem title="11x14 Art Prints" category="Print" size="11x14" base="$3.00" unit="$5.09" qty="2" image={1} tone="low" />
-      </div>
-
-      <div className="pointer-events-none absolute bottom-[68px] right-5 grid h-10 w-10 place-items-center rounded-full bg-[#d63bea] text-lg font-bold text-white shadow-lg">
-        +
-      </div>
-    </div>
-  );
-}
-
 function PreviewExpenseRow({ name, category, date, amount, deduction = "100% ded.", recurring = false }) {
   return (
     <div className="flex items-center justify-between rounded-2xl border border-[#e7e2eb] bg-white p-3 shadow-sm">
@@ -455,23 +382,6 @@ function PreviewExpenses() {
             {item}
           </span>
         ))}
-      </div>
-
-      <div className="mb-2">
-        <div className="mb-1 flex items-end justify-between">
-          <div>
-            <p className="text-[8px] font-black text-slate-900">Frame Inventory on Hand</p>
-            <p className="text-[5.5px] text-slate-400">Asset value — not added again to expenses</p>
-          </div>
-          <span className="text-[7px] font-bold text-slate-700">$54.00</span>
-        </div>
-        <div className="flex items-center justify-between rounded-2xl border border-[#e7e2eb] bg-white p-2.5">
-          <div>
-            <p className="text-[7px] font-bold text-slate-900">Frames — 8x10</p>
-            <p className="mt-1 text-[5.5px] text-slate-400"><span className="text-slate-600">18</span> on hand × <span className="text-slate-600">$3.00</span></p>
-          </div>
-          <span className="text-[8px] font-black text-slate-800">$54.00</span>
-        </div>
       </div>
 
       <div className="mb-1 flex items-center justify-between px-0.5">
@@ -612,7 +522,7 @@ function PreviewAccount() {
         {[
           ["Selling sites", "Choose which marketplaces you track"],
           ["Connections", "Manage email and marketplace connections"],
-          ["Support", "Get help with sales, expenses, inventory, or reports"],
+          ["Support", "Get help with sales, expenses, or reports"],
           ["Appearance", "Light and dark display settings"],
         ].map(([title, sub]) => (
           <div key={title} className="rounded-[18px] border border-[#eeeaf1] bg-white p-3 shadow-sm">
@@ -853,7 +763,7 @@ function PreviewCalendar() {
         {[
           ["10:00 AM", "Ship marketplace orders"],
           ["1:30 PM", "Pick up art supplies"],
-          ["4:00 PM", "Update inventory"],
+          ["4:00 PM", "Review expenses"],
         ].map(([time,event])=>(
           <div key={event} className="flex items-center gap-3 border-b border-slate-100 py-3 last:border-b-0">
             <div className="grid h-9 w-9 place-items-center rounded-xl bg-purple-100 text-purple-600"><CalendarDays className="h-4 w-4" /></div>
@@ -1007,46 +917,6 @@ function PreviewDashboardHome({ onTabChange, compact = false }) {
         </div>
       </div>
 
-      <div className={`mt-3 ${sectionCard}`}>
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div>
-            <p className="text-[9px] font-bold">Inventory Preview</p>
-            <p className="mt-0.5 text-[7px] text-slate-400">Your saved products and artwork</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onTabChange("Inventory")}
-            className="flex items-center gap-1 text-[7px] font-bold text-purple-600"
-          >
-            View inventory <ArrowUpRight className="h-3 w-3" />
-          </button>
-        </div>
-
-        <div className={`grid gap-2 ${compact ? "grid-cols-2" : "grid-cols-4"}`}>
-          {[
-            ["5x7 Art Prints", "32 in stock", 2],
-            ["8x10 Art Prints", "18 in stock", 1],
-            ["Rigid Mailers", "46 in stock", 4],
-            ["11x14 Art Prints", "2 in stock", 3],
-          ].map(([name, stock, image]) => (
-            <button
-              type="button"
-              key={name}
-              onClick={() => onTabChange("Inventory")}
-              className="overflow-hidden rounded-2xl border border-purple-100/70 bg-purple-50/40 text-left"
-            >
-              <div className="grid h-20 place-items-center bg-gradient-to-br from-purple-100 via-pink-50 to-cyan-50">
-                <MiniArt variant={image} />
-              </div>
-              <div className="p-2.5">
-                <p className="truncate text-[7.5px] font-bold text-slate-800">{name}</p>
-                <p className="mt-1 text-[6px] text-slate-400">{stock}</p>
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-
       <div className={`mt-3 grid gap-3 ${compact ? "grid-cols-1" : "grid-cols-2"}`}>
         <div className={sectionCard}>
           <div className="mb-3 flex items-center justify-between">
@@ -1090,7 +960,6 @@ function PreviewDashboardHome({ onTabChange, compact = false }) {
             {[
               ["Orders", "View sales", ShoppingBag, "Orders", "bg-purple-100 text-purple-600"],
               ["Expense", "Add spending", Plus, "Expenses", "bg-pink-100 text-pink-600"],
-              ["Inventory", "Manage costs", Package, "Inventory", "bg-cyan-100 text-cyan-600"],
               ["Reports", "See analytics", BarChart3, "Reports", "bg-amber-100 text-amber-600"],
             ].map(([label, sub, Icon, target, tone]) => (
               <button
@@ -1126,7 +995,6 @@ function PreviewDashboardHome({ onTabChange, compact = false }) {
 
 function PreviewTabContent({ activeTab, onTabChange, compact = false }) {
   if (activeTab === "Orders") return <PreviewOrders />;
-  if (activeTab === "Inventory") return <PreviewInventory />;
   if (activeTab === "Expenses") return <PreviewExpenses />;
   if (activeTab === "Reports") return <PreviewReports />;
   if (activeTab === "Mileage") return <PreviewMileage />;
@@ -1146,7 +1014,6 @@ function PreviewBottomTabs({ activeTab, onTabChange, compact = false }) {
   const tabs = [
     ["Dashboard", Home],
     ["Orders", ShoppingBag],
-    ["Inventory", Package],
     ["Expenses", Receipt],
   ];
   const moreActive = ["Reports", "Mileage", "Products", "Taxes", "Business Plan", "Calendar", "Account", "More"].includes(activeTab);
@@ -1195,7 +1062,6 @@ function DesktopDashboard({ activeTab, onTabChange }) {
     ["Dashboard", "Dashboard"],
     ["Orders", "Orders"],
     ["Expenses", "Expenses"],
-    ["Inventory", "Inventory"],
     ["Reports", "Reports"],
     ["Mileage", "Mileage"],
     ["Products", "Products"],
@@ -1256,7 +1122,6 @@ function MobileDashboard({ activeTab, onTabChange }) {
   const tabs = [
     ["Home", "Dashboard", Home],
     ["Orders", "Orders", ShoppingBag],
-    ["Inventory", "Inventory", Package],
     ["Expenses", "Expenses", Receipt],
   ];
   const moreActive = ["Reports", "Mileage", "Products", "Taxes", "Business Plan", "Calendar", "Account", "More"].includes(activeTab);
@@ -1317,7 +1182,6 @@ function MobileDashboard({ activeTab, onTabChange }) {
 const previewSwipeTabs = [
   "Dashboard",
   "Orders",
-  "Inventory",
   "Expenses",
   "Reports",
   "Mileage",
@@ -1437,7 +1301,7 @@ export default function AboutArtFlow() {
     if (meta) {
       meta.setAttribute(
         "content",
-        "Art Flow Creative brings your orders, inventory, expenses, mileage, taxes, and reports together in one simple workspace built for independent artists and online sellers."
+        "Art Flow Creative brings your orders, products, expenses, mileage, taxes, and reports together in one simple workspace built for independent artists and online sellers."
       );
     }
   }, []);
@@ -1474,7 +1338,7 @@ export default function AboutArtFlow() {
               </h1>
 
               <p className="mx-auto mt-5 max-w-lg text-[15px] leading-7 text-white/72 sm:mx-0 sm:mt-7 sm:text-lg sm:leading-8">
-                Art Flow Creative brings your orders, inventory, expenses, mileage, taxes, and reports together in one simple workspace — so you can spend less time on admin and more time creating.
+                Art Flow Creative brings your orders, products, expenses, mileage, taxes, and reports together in one simple workspace — so you can spend less time on admin and more time creating.
               </p>
 
               <div className="mt-7 flex flex-col gap-3 sm:mt-9 sm:flex-row">
@@ -1512,14 +1376,14 @@ export default function AboutArtFlow() {
               One workspace for the business side of your art.
             </h2>
             <p className="mx-auto mt-5 max-w-2xl text-sm leading-7 text-white/58 sm:text-base">
-              Art Flow Creative helps independent artists and online sellers organize sales, inventory, expenses, mileage, taxes, and business reporting without juggling separate spreadsheets and apps.
+              Art Flow Creative helps independent artists and online sellers organize sales, products, expenses, mileage, taxes, and business reporting without juggling separate spreadsheets and apps.
             </p>
           </div>
 
           <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {[
               ["Track marketplace orders", "Bring supported marketplace sale confirmations into one orders view so you can see what sold, where it sold, and how much you made."],
-              ["Manage inventory & products", "Store product details, photos, quantities, availability, sold history, and reusable listing information in one place."],
+              ["Manage products", "Store product details, photos, prices, availability, and sold history in one place."],
               ["Organize business expenses", "Record purchases, receipts, marketplace fees, supplies, packaging, and other deductible business costs."],
               ["Track mileage & taxes", "Keep business mileage, taxable profit, deductions, and tax-reserve planning together throughout the year."],
               ["See reports & profit", "Review sales, costs, expenses, marketplace performance, net profit, and monthly trends from your real business data."],
@@ -1590,7 +1454,7 @@ export default function AboutArtFlow() {
           <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {[
               ["Orders & Sales", "Track marketplace orders and sales without mixing them with your listings."],
-              ["Inventory", "Store product photos, availability, sold history, and the details you need to relist quickly."],
+              ["Products", "Manage product photos, prices, availability, and sold history."],
               ["Expenses", "Keep business purchases and receipts organized alongside your sales."],
               ["Mileage & Taxes", "Keep mileage and tax-ready records together throughout the year."],
               ["Reports", "See your numbers clearly with simple performance and profit reporting."],

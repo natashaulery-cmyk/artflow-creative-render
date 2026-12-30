@@ -11,7 +11,7 @@ import {
 const benefits = [
   "Automatic marketplace order tracking",
   "Business expense and receipt tracking",
-  "Inventory, products, and sold-item history",
+  "Products and sold-item history",
   "Reports, taxes, mileage, and business planning",
   "Backup and export tools",
 ];

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   ShoppingBag,
-  Package,
   Receipt,
   ArrowUpRight,
   RefreshCw,
@@ -746,15 +745,6 @@ export default function Dashboard() {
           : "",
       }));
 
-    const inventoryPreview = [...inventory]
-      .filter((item) => item?.name || item?.title)
-      .sort((a, b) => {
-        const imageDiff = Number(Boolean(directImageUrl(b))) - Number(Boolean(directImageUrl(a)));
-        if (imageDiff) return imageDiff;
-        return new Date(b?.updated_date || b?.created_date || 0) - new Date(a?.updated_date || a?.created_date || 0);
-      })
-      .slice(0, 4);
-
     const recentExpenses = [...expenses]
       .sort(
         (a, b) =>
@@ -809,7 +799,6 @@ export default function Dashboard() {
       salesHistory,
       topListings,
       recentOrders,
-      inventoryPreview,
       activities,
     };
   }, [
@@ -1029,10 +1018,6 @@ export default function Dashboard() {
             <Link to={expensesPath} className="dashboard-hero-action">
               <span><Receipt className="w-5 h-5" /></span>
               <small>Expenses</small>
-            </Link>
-            <Link to="/inventory" className="dashboard-hero-action">
-              <span><Package className="w-5 h-5" /></span>
-              <small>Inventory</small>
             </Link>
             <Link to="/reports" className="dashboard-hero-action is-accent">
               <span><MoreHorizontal className="w-5 h-5" /></span>
@@ -1359,62 +1344,6 @@ export default function Dashboard() {
         </div>
       </Card>
 
-      {/* INVENTORY PREVIEW */}
-      <Card className="p-5 lg:p-6">
-        <div className="flex items-center justify-between gap-3 mb-4">
-          <div>
-            <h2 className="text-sm font-semibold">Inventory Preview</h2>
-            <p className="text-[10px] text-muted-foreground mt-1">
-              Your saved products and artwork
-            </p>
-          </div>
-          <Link
-            to="/inventory"
-            className="text-[10px] font-semibold text-purple-600 flex items-center gap-1"
-          >
-            View inventory
-            <ArrowUpRight className="w-3 h-3" />
-          </Link>
-        </div>
-
-        {!dashboard.inventoryPreview.length ? (
-          <EmptyState text="Add inventory images to see them here" />
-        ) : (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            {dashboard.inventoryPreview.map((item) => (
-              <Link
-                key={item.id || item.name}
-                to="/inventory"
-                className="group rounded-2xl border border-purple-100/70 dark:border-white/5 bg-purple-50/40 dark:bg-white/5 overflow-hidden"
-              >
-                <div className="aspect-[4/3] bg-gradient-to-br from-purple-100 via-pink-50 to-cyan-50 overflow-hidden">
-                  {directImageUrl(item) ? (
-                    <img
-                      src={directImageUrl(item)}
-                      alt={item.name || "Inventory item"}
-                      loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center">
-                      <Package className="w-6 h-6 text-purple-400" />
-                    </div>
-                  )}
-                </div>
-                <div className="p-3">
-                  <p className="text-xs font-semibold truncate">
-                    {item.name || item.title}
-                  </p>
-                  <p className="text-[9px] text-muted-foreground mt-1">
-                    {numberValue(item.quantity_on_hand)} in stock
-                  </p>
-                </div>
-              </Link>
-            ))}
-          </div>
-        )}
-      </Card>
-
       {/* ACTIVITY + QUICK ACTIONS */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card className="p-5 lg:p-6">
@@ -1534,23 +1463,8 @@ export default function Dashboard() {
             </Link>
 
             <Link
-              to="/inventory"
-              className="rounded-2xl bg-cyan-100/80 dark:bg-cyan-500/10 p-4 hover:-translate-y-0.5 transition"
-            >
-              <Package className="w-5 h-5 text-cyan-600" />
-
-              <p className="text-xs font-semibold mt-3">
-                Inventory
-              </p>
-
-              <p className="text-[9px] text-muted-foreground mt-1">
-                Manage costs
-              </p>
-            </Link>
-
-            <Link
               to="/reports"
-              className="rounded-2xl bg-amber-100/80 dark:bg-amber-500/10 p-4 hover:-translate-y-0.5 transition"
+              className="col-span-2 rounded-2xl bg-amber-100/80 dark:bg-amber-500/10 p-4 hover:-translate-y-0.5 transition"
             >
               <BarChart3 className="w-5 h-5 text-amber-600" />
 

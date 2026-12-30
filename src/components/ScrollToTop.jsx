@@ -11,7 +11,7 @@ const getHashId = (hash) => {
   }
 };
 
-const TAB_PATHS = new Set(["/", "/orders", "/inventory", "/expenses"]);
+const TAB_PATHS = new Set(["/", "/orders", "/expenses"]);
 
 export default function ScrollToTop() {
   const { pathname, hash } = useLocation();

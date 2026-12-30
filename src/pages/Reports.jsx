@@ -221,7 +221,7 @@ export default function Reports() {
           label="Product Costs"
           value={formatMoney(calc.productCosts)}
           tone="orange"
-          to="/inventory"
+          to="/average-order-cost"
         />
         <ReportCard
           label="Business Expenses"

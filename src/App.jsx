@@ -133,7 +133,7 @@ const AuthenticatedApp = () => {
         <Route element={<AppleSubscriptionGate><Layout /></AppleSubscriptionGate>}>
           <Route path="/dashboard" element={<TabShell />} />
           <Route path="/orders" element={<TabShell />} />
-          <Route path="/inventory" element={<TabShell />} />
+          <Route path="/inventory" element={<Navigate to="/dashboard" replace />} />
           <Route path="/expenses" element={<TabShell />} />
           <Route path="/taxes" element={<Taxes />} />
           <Route path="/reports" element={<Reports />} />

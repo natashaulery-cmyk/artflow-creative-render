@@ -185,7 +185,7 @@ export default function SubscriptionPlansCard() {
               <div className="mt-3 space-y-1.5 text-xs text-muted-foreground">
                 {[
                   "Automatic marketplace order tracking",
-                  "Expenses, inventory, mileage, reports & planning",
+                  "Expenses, mileage, reports & planning",
                   "Backup and export tools",
                 ].map((benefit) => (
                   <div key={benefit} className="flex items-start gap-2">
