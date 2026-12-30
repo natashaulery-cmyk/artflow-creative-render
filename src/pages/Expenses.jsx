@@ -1,11 +1,14 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { materializeRecurringExpenses } from "@/lib/recurringExpenses";
 import { Plus, RefreshCw } from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useEntity, isApprovedExpense } from "@/lib/useBusinessData";
 import ExpenseReviewQueue from "@/components/ExpenseReviewQueue";
 import { useOrders } from "@/lib/useOrders";
-import { formatMoney, formatDate, monthKey, monthLabel } from "@/lib/format";
+import { formatMoney, formatDate, monthLabel } from "@/lib/format";
+import { activeOrderYear, monthKeysForYear } from "@/lib/orderYears";
+import { expenseBelongsToYear, expenseTotal, monthlyExpenseGroups, defaultExpenseDate, expenseYearOptions } from "@/lib/expensePeriods";
 import { EmptyRow } from "@/components/Cards";
 import ExpenseForm from "@/components/ExpenseForm";
 import ExportButton from "@/components/ExportButton";
@@ -15,11 +18,26 @@ import { useModalRoute } from "@/hooks/useModalRoute";
 import { EXPENSE_CATEGORY_FILTERS } from "@/lib/expenseCategories";
 
 export default function Expenses() {
-  const { records, loading: expensesLoading, reload: reloadExpenses } = useEntity("Expense", "-date");
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const activeYear = activeOrderYear();
+  const params = new URLSearchParams(pathname === "/expenses" ? search : "");
+  const { records, loading: expensesLoading, reload: reloadExpenses } = useEntity("Expense", "-date", 10000);
+  const years = useMemo(() => expenseYearOptions(records, activeYear), [records, activeYear]);
+  const requestedYear = Number(params.get("year"));
+  const year = years.includes(requestedYear) ? requestedYear : activeYear;
+  const months = monthKeysForYear(year);
+  const month = months.includes(params.get("month")) ? params.get("month") : "All";
+  const choosePeriod = (nextYear, nextMonth = "All") => {
+    const next = new URLSearchParams();
+    if (nextYear !== activeYear) next.set("year", String(nextYear));
+    if (nextMonth !== "All") next.set("month", nextMonth);
+    navigate(`/expenses${next.size ? `?${next}` : ""}`);
+  };
   const { records: inventoryCosts } = useEntity("InventoryCost", "size");
-  const { records: orders } = useOrders();
+  const { records: orders } = useOrders(year);
   const pending = useMemo(() => records.filter((e) => e?.status === "pending"), [records]);
-  const approved = useMemo(() => records.filter(isApprovedExpense), [records]);
+  const approved = useMemo(() => records.filter((expense) => isApprovedExpense(expense) && expenseBelongsToYear(expense, year)), [records, year]);
   const refresh = async () => {
     await fetch("/api/gmail-expense-sync", {
       method: "POST",
@@ -38,6 +56,11 @@ export default function Expenses() {
     await reloadExpenses();
   };
   const [filter, setFilter] = useState("All");
+  // The tab remains mounted during navigation; do not carry a category
+  // selection into a different year or a new visit from the dashboard.
+  useEffect(() => {
+    if (pathname === "/expenses") setFilter("All");
+  }, [pathname, year]);
   const { isOpen: formOpen, open: openForm, close: closeForm } = useModalRoute();
   const [editRecord, setEditRecord] = useState(null);
   const [importingEmail, setImportingEmail] = useState(false);
@@ -160,30 +183,16 @@ export default function Expenses() {
     [frameItems]
   );
 
-  const filtered = useMemo(() => {
+  const categorized = useMemo(() => {
     return approved.filter((e) => filter === "All" || e.category === filter);
   }, [approved, filter]);
 
-  const totalAll = useMemo(
-    () => approved.reduce((s, e) => {
-      const amount = Number(e.amount);
-      return s + (Number.isFinite(amount) ? amount : 0);
-    }, 0),
-    [approved]
-  );
-
-  const grouped = useMemo(() => {
-    const map = {};
-    filtered.forEach((e) => {
-      const k = monthKey(e.date);
-      if (!map[k]) map[k] = [];
-      map[k].push(e);
-    });
-    return Object.keys(map)
-      .sort()
-      .reverse()
-      .map((k) => ({ key: k, label: monthLabel(k), items: map[k] }));
-  }, [filtered]);
+  const monthly = useMemo(() => monthlyExpenseGroups(categorized, year), [categorized, year]);
+  const grouped = monthly.filter((group) => month === "All" ? group.items.length > 0 : group.key === month).reverse();
+  const visible = grouped.flatMap((group) => group.items);
+  const totalAll = expenseTotal(visible);
+  const visibleOrders = orders.filter((order) => month === "All" || String(order.sale_date || "").slice(0, 7) === month);
+  const periodLabel = month === "All" ? String(year) : monthLabel(month);
 
   const openEdit = (rec) => {
     setEditRecord(rec);
@@ -195,10 +204,10 @@ export default function Expenses() {
       <PullToRefresh onRefresh={refresh} />
       <PageHeader
         title="Expenses"
-        subtitle="Track business deductions"
+        subtitle={`Track business expenses · ${year}`}
         right={
           <div className="flex items-center gap-2">
-            <ExportButton orders={orders} expenses={approved} />
+            <ExportButton orders={visibleOrders} expenses={visible} />
             <button
               onClick={() => {
                 setEditRecord(null);
@@ -227,13 +236,29 @@ export default function Expenses() {
         </button>
       </section>
 
+      {pending.length > 0 && <p className="text-xs text-muted-foreground">Unreviewed purchases from all years</p>}
       <ExpenseReviewQueue pending={pending} />
+
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Expense year">
+        {years.map((option) => (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={year === option}
+            onClick={() => { setFilter("All"); choosePeriod(option); }}
+            className={`flex-1 min-w-[8rem] rounded-2xl px-4 py-3 text-sm font-semibold border border-[hsl(var(--border))] ${year === option
+              ? "bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+              : "bg-card text-foreground"}`}
+          >{option}{option === activeYear ? " Expenses" : " Archive"}</button>
+        ))}
+      </div>
 
       <div className="pastel-peach rounded-3xl p-5 border border-[hsl(var(--border))]">
         <p className="text-[11px] font-semibold text-foreground uppercase">
-          Total Business Expenses
+          {periodLabel} · {filter === "All" ? "Business Expenses" : filter}
         </p>
-        <p className="font-heading text-3xl mt-1 text-foreground">{formatMoney(totalAll)}</p>
+        <p className="font-heading text-3xl mt-1 text-foreground">{expensesLoading ? "—" : formatMoney(totalAll)}</p>
+        <p className="text-xs text-muted-foreground mt-1">{expensesLoading ? "Loading expenses…" : `${visible.length} approved expense${visible.length === 1 ? "" : "s"}`}</p>
       </div>
 
       <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1">
@@ -252,7 +277,36 @@ export default function Expenses() {
         ))}
       </div>
 
-      {filter === "All" && frameItems.length > 0 && (
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-heading text-base">Monthly breakdown · {year}</h2>
+          <button
+            type="button"
+            onClick={() => choosePeriod(year)}
+            aria-pressed={month === "All"}
+            className={`px-3 h-9 rounded-full text-xs font-semibold ${month === "All" ? "bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]" : "bg-muted text-foreground"}`}
+          >All months</button>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+          {monthly.map((group) => (
+            <button
+              type="button"
+              key={group.key}
+              aria-pressed={month === group.key}
+              onClick={() => choosePeriod(year, group.key)}
+              className={`text-left rounded-2xl border p-3 transition-colors ${month === group.key
+                ? "border-[hsl(var(--primary))] bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+                : "bg-card border-[hsl(var(--border))] text-foreground hover:bg-muted/40"}`}
+            >
+              <p className="text-xs opacity-80">{monthLabel(group.key).split(" ")[0]}</p>
+              <p className="font-heading text-base mt-1">{expensesLoading ? "—" : formatMoney(group.total)}</p>
+              <p className="text-[11px] opacity-75 mt-1">{expensesLoading ? "Loading…" : `${group.items.length} expense${group.items.length === 1 ? "" : "s"}`}</p>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {month === "All" && filter === "All" && frameItems.length > 0 && (
         <section>
           <div className="flex items-center justify-between mb-2 px-1">
             <div>
@@ -284,17 +338,15 @@ export default function Expenses() {
         </section>
       )}
 
-      {grouped.length === 0 && <EmptyRow text="No expenses yet" />}
+      {!expensesLoading && visible.length === 0 && <EmptyRow text={`No approved expenses for ${periodLabel}${filter === "All" ? "" : " in this category"}`} />}
+      {expensesLoading && <EmptyRow text="Loading expenses…" />}
 
-      {grouped.map((group) => (
+      {grouped.filter((group) => group.items.length > 0).map((group) => (
         <section key={group.key}>
           <div className="flex items-center justify-between mb-2 px-1">
-            <h2 className="font-heading text-base">{group.label}</h2>
+            <h2 className="font-heading text-base">{monthLabel(group.key)}</h2>
             <span className="text-sm text-foreground">
-              {formatMoney(group.items.reduce((s, e) => {
-                const amount = Number(e.amount);
-                return s + (Number.isFinite(amount) ? amount : 0);
-              }, 0))}
+              {formatMoney(group.total)}
             </span>
           </div>
           <div className="space-y-2">
@@ -341,7 +393,9 @@ export default function Expenses() {
         open={formOpen}
         onClose={closeForm}
         record={editRecord}
+        defaultDate={defaultExpenseDate(year, month)}
       />
     </div>
   );
 }
+

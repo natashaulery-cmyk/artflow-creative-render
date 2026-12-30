@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   ShoppingBag,
   Package,
@@ -16,10 +16,11 @@ import {
 import PullToRefresh from "@/components/PullToRefresh";
 import { useEntity, isApprovedExpense } from "@/lib/useBusinessData";
 import { useOrders } from "@/lib/useOrders";
+import { activeOrderYear, orderYearOptions, selectedOrderYear, orderBelongsToYear, monthKeysForYear } from "@/lib/orderYears";
+import { expenseBelongsToYear, monthlyExpenseGroups, monthWithinYear } from "@/lib/expensePeriods";
 import {
   formatMoney,
   formatDate,
-  currentMonthKey,
   monthLabel,
 } from "@/lib/format";
 import { displayPlatform, PLATFORMS, mercariArtworkUrl } from "@/lib/platforms";
@@ -387,7 +388,7 @@ function SalesLineChart({ rows }) {
             key={row.key}
             className="text-center text-[9px] text-muted-foreground"
           >
-            {monthLabel(row.key).split(" ")[0]}
+            {monthLabel(row.key).split(" ")[0].slice(0, 3)}
           </div>
         ))}
       </div>
@@ -396,6 +397,13 @@ function SalesLineChart({ rows }) {
 }
 
 export default function Dashboard() {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const activeYear = activeOrderYear();
+  const year = selectedOrderYear(pathname === "/dashboard" ? new URLSearchParams(search).get("year") : null, activeYear);
+  const yearQuery = year === activeYear ? "" : `?year=${year}`;
+  const ordersPath = `/orders${yearQuery}`;
+  const expensesPath = `/expenses${yearQuery}`;
   const {
     records: orders = [],
     loading: ordersLoading,
@@ -408,7 +416,8 @@ export default function Dashboard() {
     loading: expensesLoading,
     reload: reloadExpenses,
   } = useEntity("Expense", "-created_date", 10000);
-  const expenses = allExpenses.filter(isApprovedExpense);
+  const expenses = allExpenses.filter((expense) => isApprovedExpense(expense) && expenseBelongsToYear(expense, year));
+  const monthlyExpenses = monthlyExpenseGroups(expenses, year);
 
   const {
     records: inventory = [],
@@ -466,11 +475,11 @@ export default function Dashboard() {
   }, [loadServerMetrics, loadMarketplaceListings]);
 
   const loading = ordersLoading || expensesLoading || inventoryLoading || metricsLoading;
-  const currentMonth = currentMonthKey();
+  const currentMonth = monthWithinYear(year);
 
   // Marketplace preferences control which connections Art Flow syncs. They
   // must never hide a real sale that is already in the business ledger.
-  const activeOrders = orders.filter((order) => displayPlatform(order.platform) !== "Legacy");
+  const activeOrders = orders.filter((order) => orderBelongsToYear(order, year) && displayPlatform(order.platform) !== "Legacy");
 
   const imageSources = useMemo(() => {
     const listingByUrl = new Map();
@@ -667,20 +676,7 @@ export default function Dashboard() {
       .filter((row) => row.value > 0)
       .sort((a, b) => b.value - a.value);
 
-    const monthKeys = Array.from(
-      new Set(
-        [
-          currentMonth,
-          ...activeOrders.map((order) =>
-            String(orderDate(order)).slice(0, 7)
-          ),
-        ].filter((key) =>
-          /^\d{4}-\d{2}$/.test(key)
-        )
-      )
-    )
-      .sort()
-      .slice(-6);
+    const monthKeys = monthKeysForYear(year);
 
     const salesHistory = monthKeys.map(
       (key) => ({
@@ -821,6 +817,7 @@ export default function Dashboard() {
     expenses,
     inventory,
     currentMonth,
+    year,
     imageForOrder,
   ]);
 
@@ -989,6 +986,20 @@ export default function Dashboard() {
     <div className="dashboard-page space-y-5 lg:space-y-6 pt-4 lg:pt-0">
       <PullToRefresh onRefresh={refresh} />
 
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold">{year} Dashboard</h2>
+        <select
+          aria-label="Dashboard year"
+          value={year}
+          onChange={(event) => navigate(Number(event.target.value) === activeYear ? "/dashboard" : `/dashboard?year=${event.target.value}`)}
+          className="rounded-xl border border-[hsl(var(--border))] bg-card text-foreground py-2 px-3 text-sm"
+        >
+          {orderYearOptions(activeYear).map((option) => (
+            <option key={option} value={option}>{option}{option === activeYear ? "" : " Archive"}</option>
+          ))}
+        </select>
+      </div>
+
       {/* V57 FINTECH HERO */}
       <section className="dashboard-hero">
         <div className="dashboard-hero-glow" aria-hidden="true" />
@@ -996,7 +1007,7 @@ export default function Dashboard() {
           <div className="flex items-start justify-between gap-4">
             <div>
               <p className="dashboard-hero-kicker">{greeting}, {firstName}</p>
-              <p className="dashboard-hero-label">Total business sales</p>
+              <p className="dashboard-hero-label">{year} business sales</p>
               <h1 className="dashboard-hero-value">{loading ? "—" : formatMoney(kpis.totalSales)}</h1>
             </div>
             <button
@@ -1011,11 +1022,11 @@ export default function Dashboard() {
           </div>
 
           <div className="dashboard-hero-actions mt-6" aria-label="Quick business actions">
-            <Link to="/orders" className="dashboard-hero-action">
+            <Link to={ordersPath} className="dashboard-hero-action">
               <span><ShoppingBag className="w-5 h-5" /></span>
               <small>Orders</small>
             </Link>
-            <Link to="/expenses" className="dashboard-hero-action">
+            <Link to={expensesPath} className="dashboard-hero-action">
               <span><Receipt className="w-5 h-5" /></span>
               <small>Expenses</small>
             </Link>
@@ -1059,7 +1070,7 @@ export default function Dashboard() {
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 id="home-supply-averages" className="text-sm font-semibold">Supply Cost Averages</h2>
-            <p className="text-xs text-muted-foreground mt-1">Last 3 complete months · {resupplyMetrics.period}</p>
+            <p className="text-xs text-muted-foreground mt-1">Rolling last 3 complete months · {resupplyMetrics.period}</p>
           </div>
           <Link to="/average-order-cost?period=last3" className="text-xs font-medium underline">View breakdown</Link>
         </div>
@@ -1093,7 +1104,7 @@ export default function Dashboard() {
               </h2>
 
               <p className="text-[10px] text-muted-foreground mt-1">
-                Revenue over the last several months
+                Monthly revenue in {year}
               </p>
             </div>
 
@@ -1182,7 +1193,7 @@ export default function Dashboard() {
             </div>
 
             <Link
-              to="/orders"
+              to={ordersPath}
               className="text-[10px] font-semibold text-purple-600 flex items-center gap-1"
             >
               View all
@@ -1266,7 +1277,7 @@ export default function Dashboard() {
             </h2>
 
             <p className="text-[10px] text-muted-foreground mt-1">
-              Total approved business spending
+              Total approved business spending in {year}
             </p>
           </div>
 
@@ -1325,6 +1336,28 @@ export default function Dashboard() {
           )}
         </Card>
       </section>
+
+      <Card className="p-5 lg:p-6">
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 className="text-sm font-semibold">Monthly Expenses</h2>
+            <p className="text-xs text-muted-foreground mt-1">Approved spending in {year}</p>
+          </div>
+          <Link to={expensesPath} className="text-xs font-medium underline">View all</Link>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+          {monthlyExpenses.map((row) => (
+            <Link
+              key={row.key}
+              to={`/expenses?year=${year}&month=${row.key}`}
+              className="rounded-xl border border-[hsl(var(--border))] p-3 hover:bg-muted/40"
+            >
+              <p className="text-xs text-muted-foreground">{monthLabel(row.key).split(" ")[0]}</p>
+              <p className="text-sm font-semibold mt-1">{expensesLoading ? "—" : formatMoney(row.total)}</p>
+            </Link>
+          ))}
+        </div>
+      </Card>
 
       {/* INVENTORY PREVIEW */}
       <Card className="p-5 lg:p-6">
@@ -1471,7 +1504,7 @@ export default function Dashboard() {
 
           <div className="grid grid-cols-2 gap-3">
             <Link
-              to="/orders"
+              to={ordersPath}
               className="rounded-2xl bg-purple-100/80 dark:bg-purple-500/10 p-4 hover:-translate-y-0.5 transition"
             >
               <ShoppingBag className="w-5 h-5 text-purple-600" />
@@ -1486,7 +1519,7 @@ export default function Dashboard() {
             </Link>
 
             <Link
-              to="/expenses"
+              to={expensesPath}
               className="rounded-2xl bg-pink-100/80 dark:bg-pink-500/10 p-4 hover:-translate-y-0.5 transition"
             >
               <Plus className="w-5 h-5 text-pink-600" />
@@ -1554,3 +1587,4 @@ export default function Dashboard() {
     </div>
   );
 }
+

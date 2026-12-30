@@ -23,7 +23,7 @@ const empty = {
   recurring: "none",
 };
 
-export default function ExpenseForm({ open, onClose, record }) {
+export default function ExpenseForm({ open, onClose, record, defaultDate }) {
   const [form, setForm] = useState(empty);
   const [saving, setSaving] = useState(false);
 
@@ -40,10 +40,10 @@ export default function ExpenseForm({ open, onClose, record }) {
               notes: record.notes || "",
               recurring: record?.data?.recurring === "monthly" ? "monthly" : "none",
             }
-          : empty
+          : { ...empty, date: defaultDate ?? new Date().toISOString().slice(0, 10) }
       );
     }
-  }, [open, record]);
+  }, [open, record, defaultDate]);
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -55,8 +55,8 @@ export default function ExpenseForm({ open, onClose, record }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.description || !form.amount) {
-      toast.error("Add description and amount");
+    if (!form.description || !form.amount || !form.date) {
+      toast.error("Add a date, description and amount");
       return;
     }
     setSaving(true);
@@ -203,6 +203,7 @@ export default function ExpenseForm({ open, onClose, record }) {
               <Field label="Date">
                 <input
                   type="date"
+                  required
                   value={form.date}
                   onChange={(e) => set("date", e.target.value)}
                   className="form-input"
