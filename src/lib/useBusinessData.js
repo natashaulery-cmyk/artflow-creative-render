@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { neonEntities } from "@/lib/neonEntityClient";
 
 const finiteNumber = (value, fallback = 0) => {
@@ -36,19 +36,21 @@ const normalizeInventoryRecord = (record) => {
 export function useEntity(entityName, sort = "-created_date", limit = 1000) {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
+  const latestRequest = useRef(0);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (options = {}) => {
+    const requestId = ++latestRequest.current;
     try {
-      let data = await neonEntities.list(entityName);
+      let data = await neonEntities.list(entityName, { fresh: Boolean(options?.fresh) });
       if (!Array.isArray(data)) data = [];
       if (entityName === "Expense") data = data.map(normalizeExpenseRecord);
       if (entityName === "InventoryCost") data = data.map(normalizeInventoryRecord);
-      setRecords(data.filter((record) => record?.archived !== true).slice(0, limit));
+      if (requestId === latestRequest.current) setRecords(data.filter((record) => record?.archived !== true).slice(0, limit));
     } catch (error) {
       console.error(`Failed to load ${entityName}:`, error);
-      setRecords([]);
+      if (requestId === latestRequest.current) setRecords([]);
     } finally {
-      setLoading(false);
+      if (requestId === latestRequest.current) setLoading(false);
     }
   }, [entityName, sort, limit]);
 

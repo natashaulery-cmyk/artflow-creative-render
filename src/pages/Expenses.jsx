@@ -53,7 +53,7 @@ export default function Expenses() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "sync_expenses" }),
     }).catch(() => null);
-    await reloadExpenses();
+    await reloadExpenses({ fresh: true });
   };
   const [filter, setFilter] = useState("All");
   // The tab remains mounted during navigation; do not carry a category
@@ -83,7 +83,7 @@ export default function Expenses() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "sync_expenses" }),
       }).catch(() => null);
-      await reloadExpenses();
+      await reloadExpenses({ fresh: true });
     })();
   }, []);
 
@@ -97,7 +97,7 @@ export default function Expenses() {
           toast.success(
             `${created} recurring expense${created > 1 ? "s" : ""} added automatically`
           );
-          await reloadExpenses();
+          await reloadExpenses({ fresh: true });
         }
       } catch {
         // Recurring generation is best-effort; existing expenses stay visible.
@@ -137,7 +137,7 @@ export default function Expenses() {
         );
       }
 
-      await reloadExpenses();
+      await reloadExpenses({ fresh: true });
 
       const yahooChecked = Number(yahooData?.expenses?.checked || 0);
       const yahooImported = Number(yahooData?.expenses?.imported || 0);

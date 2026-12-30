@@ -49,13 +49,14 @@ async function request(entityName, options = {}) {
 }
 
 export const neonEntities = {
-  async list(entityName) {
+  async list(entityName, { fresh = false } = {}) {
     const key = String(entityName);
     const now = Date.now();
     const cached = readCache.get(key);
-    if (cached && now - cached.at < READ_CACHE_TTL_MS) return cached.value;
+    if (!fresh && cached && now - cached.at < READ_CACHE_TTL_MS) return cached.value;
 
-    if (inFlightReads.has(key)) return inFlightReads.get(key);
+    if (!fresh && inFlightReads.has(key)) return inFlightReads.get(key);
+    if (fresh) readCache.delete(key);
 
     const pending = request(entityName).then((data) => {
       let value;
@@ -63,10 +64,11 @@ export const neonEntities = {
       else if (entityName === "InventoryCost") value = data.inventory || [];
       else if (entityName === "Order") value = data.orders || [];
       else value = data.records || [];
-      readCache.set(key, { at: Date.now(), value });
+      // A pre-refresh request must not repopulate a stale cache entry.
+      if (inFlightReads.get(key) === pending) readCache.set(key, { at: Date.now(), value });
       return value;
     }).finally(() => {
-      inFlightReads.delete(key);
+      if (inFlightReads.get(key) === pending) inFlightReads.delete(key);
     });
 
     inFlightReads.set(key, pending);
