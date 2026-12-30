@@ -1,5 +1,7 @@
 import { auth } from './auth/_auth.mjs';
 import { fromNodeHeaders } from 'better-auth/node';
+import { extractTotal, isNonExpenseNotice, amazonOrderId, amazonForwardedTimestamp } from './_expense-receipt-parser.mjs';
+export { extractTotal, isNonExpenseNotice } from './_expense-receipt-parser.mjs';
 import {
   pool,
   getLegacyProfile,
@@ -77,39 +79,6 @@ export function localDate(value) {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
-function parseMoney(value = '') {
-  const amount = Number(String(value).replace(/[$,\s]/g, ''));
-  return Number.isFinite(amount) && amount > 0 ? Number(amount.toFixed(2)) : 0;
-}
-
-export function extractTotal(text = '') {
-  const normalized = String(text || '').replace(/\u00a0/g, ' ');
-  const patterns = [
-    /(?:order\s+total|grand\s+total|payment\s+total|purchase\s+total)\s*[:\-]?\s*(?:US(?:D)?\s*)?\$\s*([\d,]+\.\d{2})/i,
-    /(?:amount\s+(?:paid|charged)|total\s+(?:paid|charged)|you\s+(?:paid|were\s+charged))\s*[:\-]?\s*(?:US(?:D)?\s*)?\$\s*([\d,]+\.\d{2})/i,
-    /(?:order\s+total|grand\s+total|payment\s+total|purchase\s+total)\s*[:\-]?\s*USD\s*([\d,]+\.\d{2})/i,
-    /(?:seller\s+fees?|selling\s+fees?|total\s+fees?|transaction\s+fees?|service\s+fees?|ad\s+fees?|promoted\s+listing\s+fees?)\s*[:\-]?\s*(?:US(?:D)?\s*)?\$\s*([\d,]+\.\d{2})/i,
-    /(?:shipping\s+label(?:\s+cost)?|postage|shipping\s+charge|label\s+cost)\s*[:\-]?\s*(?:US(?:D)?\s*)?\$\s*([\d,]+\.\d{2})/i,
-    /(?:fee|fees|postage|shipping)\s+(?:charged|paid)\s*[:\-]?\s*(?:US(?:D)?\s*)?\$\s*([\d,]+\.\d{2})/i,
-    /(?:^|\n)\s*total\s*[:\-]?\s*(?:US(?:D)?\s*)?\$\s*([\d,]+\.\d{2})\b/im,
-    /(?:^|\n)\s*total\s*[:\-]?\s*USD\s*([\d,]+\.\d{2})\b/im,
-    /(?:^|\n)\s*total\s*[:\-]?\s*([\d,]+\.\d{2})\s*USD\b/im,
-    /(?:^|\n)\s*(?:amount|charged|paid)\s*[:\-]?\s*\$\s*([\d,]+\.\d{2})\b/im,
-  ];
-  for (const pattern of patterns) {
-    const match = normalized.match(pattern);
-    const amount = parseMoney(match?.[1] || '');
-    if (amount) return amount;
-  }
-  return 0;
-}
-
-export function isNonExpenseNotice(subject = '') {
-  const value = String(subject || '').toLowerCase();
-  return /\bcredit invoice\b|\brefund(?:ed)?\b|\bpayment (?:failed|declined|unsuccessful)\b/.test(value)
-    || /\b(?:out for delivery|order delivered|package delivered|your (?:order|package|item) (?:has been |was |is )?(?:delivered|shipped|dispatched)|delivery update|tracking update)\b/.test(value);
-}
-
 function forwardedHeader(text = '', label = 'From') {
   const pattern = new RegExp(`(?:^|\\n)\\s*${label}:\\s*([^\\n]+)`, 'im');
   return clean(String(text || '').match(pattern)?.[1] || '');
@@ -179,12 +148,15 @@ async function accessTokenForAccount(req, accountId) {
   return token.accessToken;
 }
 
-const GMAIL_EXPENSE_PARSER_VERSION = 2;
+const GMAIL_EXPENSE_PARSER_VERSION = 3;
 
 const EXPENSE_QUERIES = [
   // Put Amazon first because these messages use non-generic subjects such as
   // "Ordered 15 items: Books", and Google can rate-limit later broad queries.
-  'newer_than:30d {from:auto-confirm@amazon.com from:order-update@amazon.com} {subject:"Ordered" subject:"your amazon.com order" subject:"your amazon order" subject:"amazon.com order"} -in:sent',
+  'newer_than:90d {from:auto-confirm@amazon.com from:order-update@amazon.com} {subject:"Ordered" subject:"your amazon.com order" subject:"your amazon order" subject:"amazon.com order"} -in:sent',
+  // Forwarded Amazon confirmations marked for Art Flow have the original
+  // sender and receipt text in the visible forwarding body.
+  'newer_than:90d "artflow expense" {subject:"Ordered" subject:"your amazon.com order" subject:"your amazon order" subject:"amazon.com order"} -in:sent',
   // Explicit Art Flow forwarding/labeling remains supported for up to 90 days.
   'newer_than:90d subject:"artflow expense" -in:sent',
   // New users should not have to rename every receipt. Pull common recent
@@ -262,9 +234,13 @@ async function insertExpense(client, business, message, gmailAddress) {
   const description = originalSubject(subject, text).slice(0, 240) || 'Email receipt';
   const category = categoryFor(subject, text);
   const source = sourceName(subject, text, sender).slice(0, 120);
+  const amazonId = amazonOrderId(addressOnly(forwardedHeader(text, 'From')) || addressOnly(sender), text);
   const receivedAt = Number(message?.internalDate)
     ? new Date(Number(message.internalDate)).toISOString()
     : headerValue(message, 'Date') || new Date().toISOString();
+  const expenseAt = amazonId && forwardedHeader(text, 'From')
+    ? amazonForwardedTimestamp(forwardedHeader(text, 'Date'), receivedAt)
+    : receivedAt;
   const createdBy = business.created_by_id || null;
 
   if (isNonExpenseNotice(originalSubject(subject, text))) {
@@ -292,9 +268,10 @@ async function insertExpense(client, business, message, gmailAddress) {
   const receiptId = `gmail-expense:${messageId}`;
   const existing = await client.query(`
     SELECT 1 FROM artflow.expenses
-    WHERE business_id=$1 AND (receipt_id=$2 OR data->>'gmail_message_id'=$3)
+    WHERE business_id=$1 AND (receipt_id=$2 OR data->>'gmail_message_id'=$3
+      OR ($4 <> '' AND data->>'amazon_order_id'=$4))
     LIMIT 1
-  `,[business.base44_id,receiptId,messageId]);
+  `,[business.base44_id,receiptId,messageId,amazonId]);
   if (existing.rowCount) {
     await recordImport(client, {
       businessId: business.base44_id,
@@ -322,7 +299,7 @@ async function insertExpense(client, business, message, gmailAddress) {
     RETURNING base44_id
   `,[
     business.base44_id,
-    localDate(receivedAt),
+    localDate(expenseAt),
     category,
     amount,
     source,
@@ -333,6 +310,7 @@ async function insertExpense(client, business, message, gmailAddress) {
       sync_source: 'gmail_expense_sync',
       source_email: gmailAddress,
       gmail_message_id: messageId,
+      ...(amazonId ? { amazon_order_id: amazonId } : {}),
       description,
       deductible_percent: 100,
       deductible_amount: amount,
