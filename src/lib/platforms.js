@@ -48,8 +48,29 @@ export function mercariArtworkUrl(order, imageUrl = '') {
   return `https://u-mercari-images.mercdn.net/thumb/photos/${itemId}_1.jpg`;
 }
 
+// Keep a marketplace purchase as one financial order. The original receipt
+// may include individual titles; never create duplicate sales or invent titles.
+export function bundleDetails(order) {
+  const name = String(order?.product_name || "").trim();
+  const data = order?.data || {};
+  const storedTitles = order?.bundle_item_titles ?? data.bundle_item_titles;
+  const titles = Array.isArray(storedTitles)
+    ? storedTitles.filter((title) => typeof title === "string" && title.trim()).map((title) => title.trim())
+    : [];
+  const generic = /^(?:(?:\d+\s+)?bundle(?:\s+of)?(?:\s+\d+\s+items?)?|\d+\s+items?)$/i.test(name);
+  const more = name.match(/^(.*?)\s+and\s+(\d+)\s+more\s+items?\.?$/i);
+  const namedCount = Number(name.match(/\bbundle(?:\s+of)?\s+(\d+)\s+items?/i)?.[1] || 0);
+  const quantity = Math.max(1, Number(order?.quantity) || 1, Number(order?.bundle_item_count ?? data.bundle_item_count) || 1, namedCount, more ? 1 + Number(more[2]) : 1, titles.length);
+  const isBundle = generic || Boolean(more) || Boolean(data.depop_bundle) || titles.length > 1;
+  if (!isBundle) return null;
+  if (!titles.length && more && more[1].trim()) titles.push(more[1].trim());
+  return { quantity, titles, missing: Math.max(0, quantity - titles.length) };
+}
+
 export function displayProductName(order) {
   const name = String(order?.product_name || "").trim();
+  const bundle = bundleDetails(order);
+  if (bundle) return `${displayPlatform(order?.platform)} order · ${bundle.quantity} item${bundle.quantity === 1 ? "" : "s"}`;
   return name || `${displayPlatform(order?.platform)} sale`;
 }
 

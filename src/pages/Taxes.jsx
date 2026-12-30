@@ -4,27 +4,22 @@ import { useOrders } from "@/lib/useOrders";
 import { formatMoney } from "@/lib/format";
 import { StatCard } from "@/components/Cards";
 import PageHeader from "@/components/PageHeader";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { activeOrderYear, orderYearOptions, selectedOrderYear } from "@/lib/orderYears";
+import { calculateTaxOverview } from "@/lib/taxOverview";
 
 export default function Taxes() {
-  const { records: orders } = useOrders();
-  const { records: allExpenses } = useEntity("Expense", "-date");
-  const expenses = allExpenses.filter(isApprovedExpense);
-  const [rate, setRate] = useTaxRate();
   const navigate = useNavigate();
+  const { search } = useLocation();
+  const activeYear = activeOrderYear();
+  const year = selectedOrderYear(new URLSearchParams(search).get("year"), activeYear);
+  const { records: orders, loading: ordersLoading, error: ordersError } = useOrders(year);
+  const { records: allExpenses, loading: expensesLoading } = useEntity("Expense", "-date", 10000);
+  const [rate, setRate] = useTaxRate();
 
-  const year = new Date().getFullYear();
-
-  const calc = useMemo(() => {
-    const yearOrders = orders.filter((o) => (o.sale_date || "").slice(0, 4) === String(year));
-    const yearExpenses = expenses.filter((e) => (e.date || "").slice(0, 4) === String(year));
-    const businessProfit = yearOrders.reduce((s, o) => s + (o.estimated_profit || 0), 0);
-    const deductions = yearExpenses.reduce((s, e) => s + (e.deductible_amount ?? ((e.amount || 0) * ((e.deductible_percent ?? 100) / 100))), 0);
-    const taxableProfit = businessProfit - deductions;
-    const reserve = Math.max(0, taxableProfit) * (rate / 100);
-    const afterReserve = taxableProfit - reserve;
-    return { businessProfit, deductions, taxableProfit, reserve, afterReserve };
-  }, [orders, expenses, year, rate]);
+  const calc = useMemo(() => calculateTaxOverview(
+    orders, allExpenses.filter(isApprovedExpense), year, rate
+  ), [orders, allExpenses, year, rate]);
 
   return (
     <div className="space-y-5">
@@ -34,6 +29,27 @@ export default function Taxes() {
         onBack={() => navigate(-1)}
       />
 
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Tax year">
+        {orderYearOptions(activeYear).map((option) => (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={year === option}
+            onClick={() => navigate(option === activeYear ? "/taxes" : `/taxes?year=${option}`)}
+            className={`flex-1 min-w-[8rem] rounded-2xl px-4 py-3 text-sm font-semibold border border-[hsl(var(--border))] ${year === option
+              ? "bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
+              : "bg-card text-foreground"}`}
+          >
+            {option}{option === activeYear ? " Taxes" : " Archive"}
+          </button>
+        ))}
+      </div>
+      {ordersLoading || expensesLoading ? (
+        <p className="text-sm text-muted-foreground">Loading {year} tax overview…</p>
+      ) : ordersError ? (
+        <p role="alert" className="text-sm text-muted-foreground">Could not load {year} sales. Refresh the page to try again.</p>
+      ) : (
+      <>
       <div className="grid grid-cols-2 gap-3">
         <StatCard
           tone="mint"
@@ -108,6 +124,8 @@ export default function Taxes() {
           </p>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

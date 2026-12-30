@@ -12,7 +12,7 @@ import { useModalRoute } from "@/hooks/useModalRoute";
 import { useLocation, useNavigate } from "react-router-dom";
 import PullToRefresh from "@/components/PullToRefresh";
 import SyncStatus from "@/components/SyncStatus";
-import { PLATFORM_TONE, displayPlatform, displayProductName, orderSourceUrl, mercariArtworkUrl } from "@/lib/platforms";
+import { PLATFORM_TONE, displayPlatform, displayProductName, bundleDetails, orderSourceUrl, mercariArtworkUrl } from "@/lib/platforms";
 import { useMarketplacePreferences } from "@/lib/useMarketplacePreferences";
 import { toast } from "sonner";
 
@@ -312,7 +312,6 @@ export default function Orders() {
     navigate(nextYear === activeYear ? "/orders" : `/orders?year=${nextYear}`);
   };
 
-  const isBundle = (o) => /bundle/i.test(o.product_name || "");
   const visiblePlatformTabs = useMemo(() => {
     const tracked = (trackedSites || []).map((platform) => displayPlatform(platform)).filter((platform) => platform !== "Legacy");
     const actual = activeOrders.map((order) => displayPlatform(order.platform)).filter((platform) => platform !== "Legacy");
@@ -410,13 +409,11 @@ export default function Orders() {
   const filtered = useMemo(() => {
     return activeOrders
       .filter((o) => {
-        if (platformFilter === "Bundles") {
-          if (!isBundle(o)) return false;
-        } else if (platformFilter !== "All" && displayPlatform(o.platform) !== platformFilter) return false;
+        if (platformFilter !== "All" && displayPlatform(o.platform) !== platformFilter) return false;
         if (monthFilter !== "All" && (o.sale_date || "").slice(0, 7) !== monthFilter) return false;
         if (search) {
           const q = search.toLowerCase();
-          if (!`${o.product_name} ${o.order_id || ""}`.toLowerCase().includes(q))
+          if (!`${displayProductName(o)} ${o.product_name} ${o.order_id || ""} ${(bundleDetails(o)?.titles || []).join(" ")}`.toLowerCase().includes(q))
             return false;
         }
         return true;
@@ -550,12 +547,10 @@ export default function Orders() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {["All", ...visiblePlatformTabs, "Bundles"].map((p) => {
+        {["All", ...visiblePlatformTabs].map((p) => {
           const count =
             p === "All"
               ? activeOrders.length
-              : p === "Bundles"
-              ? activeOrders.filter(isBundle).length
               : platformCounts[p] || 0;
           return (
             <button
@@ -606,6 +601,7 @@ export default function Orders() {
         {filtered.map((o) => {
           const sourceUrl = orderSourceUrl(o);
           const saleRecorded = hasRecordedSaleAmount(o);
+          const bundle = bundleDetails(o);
           return (
           <div
             key={o.id}
@@ -651,6 +647,21 @@ export default function Orders() {
                 </div>
               </div>
             </div>
+            {bundle && (
+              <div className="mb-3 rounded-xl bg-muted/40 px-3 py-2">
+                {bundle.titles.length > 0 && (
+                  <ul className="divide-y divide-[hsl(var(--border))]" aria-label={`Items sold on ${displayPlatform(o.platform)}`}>
+                    {bundle.titles.map((title, index) => (
+                      <li key={`${index}-${title}`} className="py-1.5 text-sm break-words">{title}</li>
+                    ))}
+                  </ul>
+                )}
+                {bundle.missing > 0 && (
+                  <p className="text-xs text-muted-foreground py-1">{bundle.missing} item{bundle.missing === 1 ? "" : "s"} without recorded titles</p>
+                )}
+                <p className="text-[10px] text-muted-foreground mt-1">Totals below are for the entire order.</p>
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-2 text-center pt-2 border-t border-[hsl(var(--border))]">
               <div>
                 <p className="text-[10px] text-muted-foreground uppercase">Sale</p>

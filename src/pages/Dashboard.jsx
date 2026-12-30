@@ -22,7 +22,7 @@ import {
   formatDate,
   monthLabel,
 } from "@/lib/format";
-import { displayPlatform, PLATFORMS, mercariArtworkUrl } from "@/lib/platforms";
+import { displayPlatform, displayProductName, bundleDetails, PLATFORMS, mercariArtworkUrl } from "@/lib/platforms";
 import ProfitScoreBadge from "@/components/ProfitScoreBadge";
 import { useAuth } from "@/lib/AuthContext";
 import { toast } from "sonner";
@@ -56,7 +56,7 @@ const expenseDeduction = (expense) => {
 };
 
 const orderTitle = (order) =>
-  String(
+  bundleDetails(order) ? displayProductName(order) : String(
     order?.product_name ||
       order?.item_name ||
       order?.listing_title ||
@@ -508,7 +508,7 @@ export default function Dashboard() {
   const imageForOrder = React.useCallback(
     (order, skipDirect = false) => {
       const bundleOrder =
-        /\bbundle\b/i.test(String(orderTitle(order))) ||
+        Boolean(bundleDetails(order)) ||
         Number(order?.quantity || 1) > 1;
       const platform = displayPlatform(order?.platform);
       if (bundleOrder && platform !== "Depop") return "/bundle-placeholder.svg";
