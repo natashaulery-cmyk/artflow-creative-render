@@ -509,11 +509,15 @@ async function listOrders(client, session, year = null) {
        business_id,
        (COALESCE(data->>'shipped','false') = 'true') AS shipped,
        NULLIF(data->>'shipped_at','') AS shipped_at,
-       CASE
-         WHEN lower(COALESCE(platform,''))='poshmark'
-           THEN jsonb_strip_nulls(jsonb_build_object('poshmark_earnings', data->>'poshmark_earnings'))
-         ELSE '{}'::jsonb
-       END AS data
+       jsonb_strip_nulls(jsonb_build_object(
+         'poshmark_earnings', CASE WHEN lower(COALESCE(platform,''))='poshmark' THEN data->>'poshmark_earnings' END,
+         'bundle_item_titles', CASE WHEN jsonb_typeof(data->'bundle_item_titles')='array' THEN data->'bundle_item_titles' END,
+         'bundle_item_count', data->'bundle_item_count',
+         'depop_bundle', data->'depop_bundle',
+         'platform', data->'platform',
+         'marketplace', data->'marketplace',
+         'sale_site', data->'sale_site'
+       )) AS data
      FROM deduped_orders
      ORDER BY sale_date DESC NULLS LAST, created_date DESC NULLS LAST
      LIMIT 10000`,

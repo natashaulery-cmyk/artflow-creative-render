@@ -12,7 +12,7 @@ import { useModalRoute } from "@/hooks/useModalRoute";
 import { useLocation, useNavigate } from "react-router-dom";
 import PullToRefresh from "@/components/PullToRefresh";
 import SyncStatus from "@/components/SyncStatus";
-import { PLATFORM_TONE, displayPlatform, displayProductName, bundleDetails, orderSourceUrl, mercariArtworkUrl } from "@/lib/platforms";
+import { PLATFORM_TONE, displayPlatform, displayProductName, bundleDetails, orderSourceUrl, mercariArtworkUrl, resolveOrderPlatform, groupOrdersByMarketplace, UNASSIGNED_PLATFORM } from "@/lib/platforms";
 import { useMarketplacePreferences } from "@/lib/useMarketplacePreferences";
 import { toast } from "sonner";
 
@@ -80,7 +80,10 @@ export default function Orders() {
   const { selected: trackedSites, configured: sitesConfigured, loading: sitesLoading } = useMarketplacePreferences();
   // Connection preferences decide which marketplaces sync; they do not remove
   // historical sales that are already part of the business ledger.
-  const activeOrders = orders.filter((order) => displayPlatform(order.platform) !== "Legacy");
+  const activeOrders = useMemo(() => orders.map((order) => {
+    const platform = resolveOrderPlatform(order);
+    return platform === order.platform ? order : { ...order, platform };
+  }).filter((order) => order.platform !== "Legacy"), [orders]);
   const { records: inventoryCosts } = useEntity("InventoryCost", "size");
   const [marketplaceListings, setMarketplaceListings] = useState([]);
 
@@ -328,19 +331,12 @@ export default function Orders() {
   }, [activeOrders]);
 
   const choosePlatform = (platform) => {
+    // Keep a selected month or bundle search when switching sale sites.
     setPlatformFilter(platform);
-    setMonthFilter("All");
-    setSearch("");
   };
 
   const imageForOrder = React.useCallback((order) => {
-    const bundleOrder =
-      /\bbundle\b/i.test(String(order?.product_name || "")) ||
-      Number(order?.quantity || 1) > 1;
-
     const platform = displayPlatform(order?.platform);
-    // A Depop bundle can still show its first sold-item photo.
-    if (bundleOrder && platform !== "Depop") return "/bundle-placeholder.svg";
 
     const direct = String(directImageUrl(order) || "").trim();
     const listing = String(order?.source_url || "").trim();
@@ -378,7 +374,7 @@ export default function Orders() {
       const matchKey = depopPhotoSources.matchKey(order.product_name);
       const matchByUrl = depopPhotoSources.linked.get(listing);
       const matchByName = depopPhotoSources.keyed.get(matchKey);
-      return matchByUrl || matchByName || (bundleOrder ? "/bundle-placeholder.svg" : "");
+      return matchByUrl || matchByName || "";
     }
 
     if (platform === "eBay") {
@@ -413,7 +409,7 @@ export default function Orders() {
         if (monthFilter !== "All" && (o.sale_date || "").slice(0, 7) !== monthFilter) return false;
         if (search) {
           const q = search.toLowerCase();
-          if (!`${displayProductName(o)} ${o.product_name} ${o.order_id || ""} ${(bundleDetails(o)?.titles || []).join(" ")}`.toLowerCase().includes(q))
+          if (!`${displayProductName(o)} ${o.platform} ${o.product_name} ${o.order_id || ""} ${bundleDetails(o) ? "bundle" : ""} ${(bundleDetails(o)?.titles || []).join(" ")}`.toLowerCase().includes(q))
             return false;
         }
         return true;
@@ -424,6 +420,8 @@ export default function Orders() {
         display_image_url: imageForOrder(order),
       }));
   }, [activeOrders, platformFilter, monthFilter, search, imageForOrder]);
+
+  const marketplaceGroups = useMemo(() => groupOrdersByMarketplace(filtered, visiblePlatformTabs), [filtered, visiblePlatformTabs]);
 
   const summary = useMemo(() => {
     const completedSales = filtered.filter(hasRecordedSaleAmount);
@@ -546,7 +544,7 @@ export default function Orders() {
         />
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Sale site">
         {["All", ...visiblePlatformTabs].map((p) => {
           const count =
             p === "All"
@@ -556,6 +554,7 @@ export default function Orders() {
             <button
               key={p}
               onClick={() => choosePlatform(p)}
+              aria-pressed={platformFilter === p}
               className={`px-3 h-9 rounded-full text-sm font-medium ${
                 platformFilter === p
                   ? "bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]"
@@ -598,8 +597,14 @@ export default function Orders() {
         {!ordersLoading && !ordersError && filtered.length === 0 && (
           <EmptyRow text={activeOrders.length === 0 ? `No orders recorded for ${year} yet` : "No orders match your filters"} />
         )}
-        {filtered.map((o) => {
-          const sourceUrl = orderSourceUrl(o);
+        {marketplaceGroups.map(({ platform, orders: groupOrders }) => (
+          <section key={platform} aria-label={`${platform} orders`} className="space-y-2">
+            <div className="flex items-center justify-between gap-3 px-1 pt-3">
+              <h2 className="font-heading text-lg">{platform}</h2>
+              <span className="text-xs text-muted-foreground">{groupOrders.length} order{groupOrders.length === 1 ? "" : "s"}</span>
+            </div>
+            {groupOrders.map((o) => {
+          const sourceUrl = platform === UNASSIGNED_PLATFORM ? "" : orderSourceUrl(o);
           const saleRecorded = hasRecordedSaleAmount(o);
           const bundle = bundleDetails(o);
           return (
@@ -627,7 +632,10 @@ export default function Orders() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-medium truncate">{displayProductName(o)}</p>
+                    <span className={`inline-flex mb-1 px-2 py-1 rounded-full text-[11px] font-semibold ${PLATFORM_TONE[platform] || "bg-muted text-muted-foreground"}`}>
+                      {platform === UNASSIGNED_PLATFORM ? "Sale site not recorded" : `Sold through ${platform}`}
+                    </span>
+                    <p className="font-medium break-words">{displayProductName(o)}</p>
                     <p className="text-xs text-muted-foreground mt-1">
                       <span className="text-foreground">{o.size}</span> · Qty <span className="text-foreground">{o.quantity}</span> · <span className="text-foreground">{formatDate(o.sale_date)}</span>
                     </p>
@@ -635,13 +643,6 @@ export default function Orders() {
 
                   <div className="shrink-0 flex items-center gap-1.5">
                     <ProfitScoreBadge order={o} />
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
-                        PLATFORM_TONE[displayPlatform(o.platform)] || "bg-muted text-muted-foreground"
-                      }`}
-                    >
-                      {displayPlatform(o.platform)}
-                    </span>
                     {sourceUrl && <ExternalLink className="w-3.5 h-3.5 text-muted-foreground" />}
                   </div>
                 </div>
@@ -655,6 +656,9 @@ export default function Orders() {
                       <li key={`${index}-${title}`} className="py-1.5 text-sm break-words">{title}</li>
                     ))}
                   </ul>
+                )}
+                {bundle.titles.length === 0 && o.product_name && !/^bundle(?:\s+of)?\s+\d+\s+items?$/i.test(o.product_name) && (
+                  <p className="text-sm break-words py-1">{o.product_name}</p>
                 )}
                 {bundle.missing > 0 && (
                   <p className="text-xs text-muted-foreground py-1">{bundle.missing} item{bundle.missing === 1 ? "" : "s"} without recorded titles</p>
@@ -705,7 +709,9 @@ export default function Orders() {
             )}
           </div>
           );
-        })}
+            })}
+          </section>
+        ))}
       </div>
 
       <button
